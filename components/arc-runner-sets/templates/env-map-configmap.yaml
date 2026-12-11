@@ -1,0 +1,13 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- if and .Values.shared.enabled .Values.envMap.create }}
+# The deploy runners' ENV_MAP. Off by default: the agent writes the real map
+# here, and a rendered copy would be put back over it on every sync.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: env-map
+  namespace: {{ .Release.Namespace }}
+data:
+  ENV_MAP: {{ .Values.envMap.data | quote }}
+{{- end }}

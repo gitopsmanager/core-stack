@@ -1,0 +1,104 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Vendor defaults for the AKS node termination handler, the first layer above
+# the upstream chart's own.
+#
+# Layering, last wins (see render-component):
+#   upstream chart defaults
+#   -> this file
+#   -> values-azure.yaml (in this folder)
+#   -> the client's values.<environment>.yaml and values.<cluster>.yaml (in
+#      this folder of their core-stack repo; never shipped or overwritten)
+#   -> global.gom.* and webhook.* set by the workflow from its inputs
+#
+# Reproduces what kmcore/aks-node-termination-handler installed: release
+# aks-node-termination-handler in kube-system, so the DaemonSet, its service
+# account and roles keep their names and the selector's instance label. The
+# chart refuses AWS, and any other release or namespace
+# (templates/validate.yaml).
+
+# Set by the workflow on every render.
+global:
+  gom:
+    cloud: ""        # azure; anything else stops the render
+    cluster: ""      # cluster name, as in the env map
+
+# Where eviction notices go. The agent wrote the URL into the DaemonSet's
+# arguments (webhook_url); here it is a secret, synced from Key Vault into
+# aks-node-termination-handler-webhook and read by the handler as WEBHOOK_URL.
+# It is never a value: anything set here would be committed to the CD repo in
+# rendered.yaml.
+webhook:
+  # The Key Vault secret holding the webhook URL, as a plain string. Empty
+  # means no webhook: the handler still drains, and posts nowhere, as the
+  # agent's install did with its default empty webhook_url.
+  remoteKey: ""
+  # Set when the Key Vault secret holds JSON and the URL is one property of it.
+  property: ""
+  secretName: aks-node-termination-handler-webhook
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: cloud-secret-store
+  # The Slack payload's channel and user: the agent's defaults.
+  channel: "#dev-ops"
+  username: "@DevOps"
+
+aks-node-termination-handler:
+  # Pinned. kmcore ships :latest with imagePullPolicy Always; on 28 Oct 2026
+  # that resolves to v1.0.23.
+  image: paskalmaksim/aks-node-termination-handler:v1.0.23
+  imagePullPolicy: IfNotPresent
+
+  # It drains the node it runs on, so it must outlive what it evicts.
+  priorityClassName: system-node-critical
+
+  # The payload file is rendered by this chart (templates/configmap.yaml),
+  # under the name the agent used: <release>-files.
+  configMap:
+    create: false
+
+  # The agent's arguments, less -webhook.url: the URL comes from WEBHOOK_URL
+  # below, which the handler reads when the flag is absent.
+  args:
+    - -webhook.template-file=/files/slack-payload.json
+    - -webhook.contentType=application/json
+    - -webhook.method=POST
+    - -webhook.timeout=30s
+    - -webhook.retries=3
+  env:
+    # Optional: with no webhook secret the variable is unset, and the handler
+    # posts nowhere.
+    - name: WEBHOOK_URL
+      valueFrom:
+        secretKeyRef:
+          name: aks-node-termination-handler-webhook
+          key: webhook-url
+          optional: true
+
+  # Shipped to Elasticsearch as JSON, as before.
+  podAnnotations:
+    co.elastic.logs/enabled: "true"
+    co.elastic.logs/json: "true"
+    co.elastic.logs/json.add_error_key: "true"
+    co.elastic.logs/json.keys_under_root: "true"
+
+  # Placement: NOT the usual sku affinity. The handler is there for spot
+  # nodes, so, as kmcore runs it, it goes on every spot node whatever its
+  # sku, tolerating the spot taint and any sku taint.
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: kubernetes.azure.com/scalesetpriority
+                operator: In
+                values: [spot]
+  tolerations:
+    - key: kubernetes.azure.com/scalesetpriority
+      operator: Equal
+      value: spot
+      effect: NoSchedule
+    - key: sku
+      operator: Exists
+      effect: NoSchedule

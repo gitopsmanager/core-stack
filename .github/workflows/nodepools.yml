@@ -1,0 +1,295 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# A cluster's node pools from the CD repo, applied as its file says: the
+# client's components/nodepools/values.<cluster>.yaml (the format is in
+# components/nodepools/README.md). Render (pre-render.py resolves each pool as the agent's
+# create did), commit to <cluster>/nodepools/render/ (beside the cluster's own
+# files; moved from infra/<cluster>/nodepools/nodepools/), sync, wait for
+# the operator to report every pool Ready, then wait for the cloud itself
+# (verify): every pool up and as its file says, every pool in removed_pools
+# gone.
+#
+# One run applies the file as it is. A multi-step change is runs in sequence,
+# with the file rewritten between them:
+#   recreate          remove the pool (removed_pools names it), then add it
+#                     back with its new settings
+#   system pool       add the new system pool, then remove the old one
+#
+# No rollback: putting the previous file back would delete a pool that is
+# still coming up. A failed run is left as it is.
+#
+# Versions: the file holds none. An existing pool renders at its live version,
+# a new one at the cluster's (pre-render.py), so a run after an upgrade (the
+# agent's, AKS auto-upgrade) follows the cloud and writes only the CD repo.
+#
+# Before this, on the cluster: the node pool operator (ack-eks-controller, or
+# cert-manager and azure-service-operator), with its identity.
+name: nodepools
+
+on:
+  workflow_call:
+    inputs:
+      runs_on:
+        type: string
+        required: true
+      core_stack_ref:
+        description: Tag or commit of this repo to install from. Pin it.
+        type: string
+        required: true
+      core_stack_repo:
+        description: owner/name of this repo.
+        type: string
+        required: true
+      cloud:
+        description: aws, azure or gcp
+        type: string
+        required: true
+      environment:
+        type: string
+        required: true
+      cluster:
+        type: string
+        required: true
+      zone_prefix:
+        description: The zone prefix, the Environment tag the agent gave its pools.
+        type: string
+        required: false
+        default: ""
+      cost_tag_name:
+        description: AWS. The cost tag, propagated to the node groups' instances.
+        type: string
+        required: false
+        default: ""
+      cost_tag_value:
+        type: string
+        required: false
+        default: ""
+      removed_pools:
+        description: The cloud names of the pools this run removes from the file, comma separated; the run waits until they are gone.
+        type: string
+        required: false
+        default: ""
+      verify_timeout_minutes:
+        description: How long to wait for the cloud to settle after the sync.
+        type: number
+        required: false
+        default: 60
+      # AWS
+      aws_region:
+        type: string
+        required: false
+        default: ""
+      aws_auth:
+        type: string
+        required: false
+        default: ambient
+      aws_role_arn:
+        type: string
+        required: false
+        default: ""
+      # Azure
+      azure_auth:
+        type: string
+        required: false
+        default: identity
+      azure_client_id:
+        type: string
+        required: false
+        default: ""
+      azure_tenant_id:
+        type: string
+        required: false
+        default: ""
+      azure_subscription_id:
+        type: string
+        required: false
+        default: ""
+      azure_resource_group:
+        type: string
+        required: false
+        default: ""
+      gcp_auth:
+        description: "Google Cloud. ambient: the runner's own service account (GitOps Manager's runners). oidc: Workload Identity Federation from GitHub (gcp_workload_identity_provider, gcp_service_account)."
+        type: string
+        required: false
+        default: ambient
+      gcp_project:
+        description: Google Cloud. The cluster's project.
+        type: string
+        required: false
+        default: ""
+      gcp_location:
+        description: Google Cloud. The cluster's location (region or zone).
+        type: string
+        required: false
+        default: ""
+      gcp_workload_identity_provider:
+        description: Google Cloud. With gcp_auth=oidc, the Workload Identity provider (projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>).
+        type: string
+        required: false
+        default: ""
+      gcp_service_account:
+        description: Google Cloud. With gcp_auth=oidc, the service account to act as.
+        type: string
+        required: false
+        default: ""
+      # CD repo
+      cd_repo:
+        type: string
+        required: true
+      cd_branch:
+        type: string
+        required: false
+        default: main
+      cd_app_client_id:
+        type: string
+        required: false
+        default: ""
+      rollback_on_failure:
+        type: boolean
+        required: false
+        default: true
+      render_only:
+        description: Render, upload the folder as an artifact, and stop (install-component's render_only).
+        type: boolean
+        required: false
+        default: false
+      client_ref:
+        description: Optional, the commit the client's own files are read from (install-component's client_ref).
+        type: string
+        required: false
+        default: ""
+      requested_by:
+        type: string
+        required: false
+        default: ""
+      request_id:
+        type: string
+        required: false
+        default: ""
+    secrets:
+      cd_app_private_key:
+        required: false
+    outputs:
+      commit_sha:
+        value: ${{ jobs.nodepools.outputs.commit_sha }}
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  nodepools:
+    uses: ./.github/workflows/install-component.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      component: nodepools
+      namespace: nodepools
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      # Empty lines (unset options) are skipped by the render.
+      set_values: |
+        global.gom.cloud=${{ inputs.cloud }}
+        global.gom.cluster=${{ inputs.cluster }}
+        global.gom.zonePrefix=${{ inputs.zone_prefix }}
+        ${{ inputs.cloud == 'aws' && format('global.gom.aws.region={0}', inputs.aws_region) || '' }}
+        ${{ inputs.cloud == 'aws' && inputs.cost_tag_name != '' && format('global.gom.costTag.name={0}', inputs.cost_tag_name) || '' }}
+        ${{ inputs.cloud == 'aws' && inputs.cost_tag_name != '' && format('global.gom.costTag.value={0}', inputs.cost_tag_value) || '' }}
+        ${{ inputs.cloud == 'azure' && format('global.gom.azure.subscriptionId={0}', inputs.azure_subscription_id) || '' }}
+        ${{ inputs.cloud == 'azure' && format('global.gom.azure.resourceGroup={0}', inputs.azure_resource_group) || '' }}
+        ${{ inputs.cloud == 'gcp' && format('global.gom.gcp.project={0}', inputs.gcp_project) || '' }}
+        ${{ inputs.cloud == 'gcp' && format('global.gom.gcp.location={0}', inputs.gcp_location) || '' }}
+      pre_render: components/nodepools/pre-render.py
+      # Beside the cluster's own folder, out of infra/; the
+      # first run after the move takes the old folder out in the same commit.
+      cd_dir: ${{ inputs.cluster }}/nodepools/render
+      cd_old_dir: infra/${{ inputs.cluster }}/nodepools/nodepools
+      # A node group takes 5-15 minutes, an AKS pool can take longer, and the
+      # sync waits until the operator reports it Ready.
+      sync_timeout_seconds: "3000"
+      job_timeout_minutes: 60
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      rollback_on_failure: false
+      render_only: ${{ inputs.render_only }}
+      client_ref: ${{ inputs.client_ref }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  verify:
+    needs: nodepools
+    if: ${{ !inputs.render_only }}
+    runs-on: ${{ inputs.runs_on }}
+    timeout-minutes: 90
+    steps:
+      - name: Check out the core stack
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.core_stack_repo }}
+          ref: ${{ inputs.core_stack_ref }}
+          path: core-stack
+          persist-credentials: false
+
+      - name: Cloud login
+        uses: ./core-stack/.github/actions/cloud-login
+        with:
+          cloud: ${{ inputs.cloud }}
+          aws_region: ${{ inputs.aws_region }}
+          aws_auth: ${{ inputs.aws_auth }}
+          aws_role_arn: ${{ inputs.aws_role_arn }}
+          azure_auth: ${{ inputs.azure_auth }}
+          azure_client_id: ${{ inputs.azure_client_id }}
+          azure_tenant_id: ${{ inputs.azure_tenant_id }}
+          azure_subscription_id: ${{ inputs.azure_subscription_id }}
+          gcp_auth: ${{ inputs.gcp_auth }}
+          gcp_project: ${{ inputs.gcp_project }}
+          gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+          gcp_service_account: ${{ inputs.gcp_service_account }}
+
+      - name: Kube context
+        uses: ./core-stack/.github/actions/kube-context
+        with:
+          cloud: ${{ inputs.cloud }}
+          cluster: ${{ inputs.cluster }}
+          aws_region: ${{ inputs.aws_region }}
+          azure_resource_group: ${{ inputs.azure_resource_group }}
+          gcp_project: ${{ inputs.gcp_project }}
+          gcp_location: ${{ inputs.gcp_location }}
+
+      # The cloud's word, not the resource's: every pool up and as its file
+      # says, every removed pool gone; on EKS, the Auto Scaling Group tags the
+      # agent set (components/nodepools/verify.py).
+      - name: Wait for the cloud
+        env:
+          CLOUD: ${{ inputs.cloud }}
+          CLUSTER: ${{ inputs.cluster }}
+          REGION: ${{ inputs.aws_region }}
+          RG: ${{ inputs.azure_resource_group }}
+          SUB: ${{ inputs.azure_subscription_id }}
+          PROJECT: ${{ inputs.gcp_project }}
+          LOCATION: ${{ inputs.gcp_location }}
+          REMOVED: ${{ inputs.removed_pools }}
+          TAG_NAME: ${{ inputs.cost_tag_name }}
+          TAG_VALUE: ${{ inputs.cost_tag_value }}
+          TIMEOUT: ${{ inputs.verify_timeout_minutes }}
+        run: |
+          python3 core-stack/components/nodepools/verify.py --cloud "$CLOUD" --cluster "$CLUSTER"             --region "$REGION" --resource-group "$RG" --subscription "$SUB" --project "$PROJECT" --location "$LOCATION" --removed "$REMOVED"             --cost-tag-name "$TAG_NAME" --cost-tag-value "$TAG_VALUE" --timeout-minutes "$TIMEOUT"

@@ -1,0 +1,23 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v2
+name: cert-manager
+description: >
+  GitOps Manager core stack, AKS only: cert-manager, which issues the serving
+  certificates for Azure Service Operator's webhooks (azure-service-operator
+  needs it). Not used for the zones' certificates: those are Let's Encrypt
+  wildcards issued centrally and pushed by External Secrets. A wrapper around
+  the upstream chart that sets the vendor defaults.
+type: application
+# The wrapper's own version. Bumped when anything in this folder changes,
+# including the dependency below.
+version: 0.1.0
+# The cert-manager version the pinned upstream chart ships.
+appVersion: "v1.21.2"
+dependencies:
+  # Pinned exactly: the newest release at least two weeks old when pinned
+  # (v1.21.2, 11 Sep 2026; v1.21.3 was 11 days old). Renovate proposes bumps;
+  # nothing floats. A bump also moves the CRDs (base/crds.yaml).
+  - name: cert-manager
+    version: v1.21.2
+    repository: https://charts.jetstack.io

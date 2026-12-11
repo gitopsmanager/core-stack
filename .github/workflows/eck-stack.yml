@@ -1,0 +1,203 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# The Elastic stack on one cluster: Elasticsearch, Kibana, APM Server,
+# Filebeat and Metricbeat, with their ingresses, in the eck namespace.
+#
+# Called from the client's repo, after eck-operator. The stack's sizes
+# (counts, resources, volume sizes) are values, not inputs: they live in the
+# client's components/eck-stack/values.<cluster>.yaml in their core-stack
+# repo, and on a cluster the agent installed they must be copied from the
+# live resources before the first run.
+#
+# DATA. This workflow creates the stack and applies size changes. A stack
+# version change is an upgrade and goes through the paid upgrade plan:
+# snapshot first, then approval. Elasticsearch cannot be downgraded, and
+# rollback_on_failure does not undo a version that has already started
+# rolling out. The Elasticsearch resource is never pruned or deleted by
+# Argo CD.
+#
+# Before this, on the cluster: Argo CD and its infra project, the eck-operator
+# component (operator, CRDs, default-retain StorageClass), Traefik with its
+# redirect-to-https middleware and zone certificate, and an eck node pool
+# with at least as many nodes as Elasticsearch masters.
+name: eck-stack
+
+on:
+  workflow_call:
+    inputs:
+      runs_on:
+        type: string
+        required: true
+      core_stack_ref:
+        description: Tag or commit of this repo to install from. Pin it.
+        type: string
+        required: true
+      core_stack_repo:
+        description: owner/name of this repo.
+        type: string
+        required: true
+      cloud:
+        description: aws | azure | gcp
+        type: string
+        required: true
+      environment:
+        type: string
+        required: true
+      cluster:
+        type: string
+        required: true
+      dns_zone:
+        description: The zone's subdomain, e.g. use-dev.example.com (dns_zone in the env map). Names the ingress hosts.
+        type: string
+        required: true
+      # AWS
+      aws_region:
+        type: string
+        required: false
+        default: ""
+      aws_auth:
+        type: string
+        required: false
+        default: ambient
+      aws_role_arn:
+        type: string
+        required: false
+        default: ""
+      # Azure
+      azure_auth:
+        type: string
+        required: false
+        default: identity
+      azure_client_id:
+        type: string
+        required: false
+        default: ""
+      azure_tenant_id:
+        type: string
+        required: false
+        default: ""
+      azure_subscription_id:
+        type: string
+        required: false
+        default: ""
+      azure_resource_group:
+        type: string
+        required: false
+        default: ""
+      gcp_auth:
+        description: "Google Cloud. ambient: the runner's own service account (GitOps Manager's runners). oidc: Workload Identity Federation from GitHub (gcp_workload_identity_provider, gcp_service_account)."
+        type: string
+        required: false
+        default: ambient
+      gcp_project:
+        description: Google Cloud. The cluster's project.
+        type: string
+        required: false
+        default: ""
+      gcp_location:
+        description: Google Cloud. The cluster's location (region or zone).
+        type: string
+        required: false
+        default: ""
+      gcp_workload_identity_provider:
+        description: Google Cloud. With gcp_auth=oidc, the Workload Identity provider (projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>).
+        type: string
+        required: false
+        default: ""
+      gcp_service_account:
+        description: Google Cloud. With gcp_auth=oidc, the service account to act as.
+        type: string
+        required: false
+        default: ""
+      # CD repo
+      cd_repo:
+        type: string
+        required: true
+      cd_branch:
+        type: string
+        required: false
+        default: main
+      cd_app_client_id:
+        type: string
+        required: false
+        default: ""
+      rollback_on_failure:
+        type: boolean
+        required: false
+        default: true
+      render_only:
+        description: Render, upload the folder as an artifact, and stop (install-component's render_only).
+        type: boolean
+        required: false
+        default: false
+      client_ref:
+        description: Optional, the commit the client's own files are read from (install-component's client_ref).
+        type: string
+        required: false
+        default: ""
+      requested_by:
+        type: string
+        required: false
+        default: ""
+      request_id:
+        type: string
+        required: false
+        default: ""
+    secrets:
+      cd_app_private_key:
+        required: false
+    outputs:
+      commit_sha:
+        value: ${{ jobs.eck-stack.outputs.commit_sha }}
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  eck-stack:
+    uses: ./.github/workflows/install-component.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      component: eck-stack
+      # Fixed: the agent's namespace, and part of every ingress host.
+      namespace: eck
+      # A first install brings Elasticsearch up and only then runs the ILM
+      # PostSync Job (which may wait up to its own 900s deadline): the
+      # default 600s is not enough for both.
+      sync_timeout_seconds: "2400"
+      # Before the render: adopt storage grown by hand (volumes never shrink),
+      # refuse a lower master or data count. See the script.
+      pre_render: components/eck-stack/pre-render.py
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      set_values: |
+        global.gom.cloud=${{ inputs.cloud }}
+        global.gom.cluster=${{ inputs.cluster }}
+        global.gom.dnsZone=${{ inputs.dns_zone }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+      render_only: ${{ inputs.render_only }}
+      client_ref: ${{ inputs.client_ref }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}

@@ -1,0 +1,12 @@
+{
+  "name": "core-stack-k3s",
+  "url": "https://github.com/gitopsmanager/core-stack",
+  "public": false,
+  "redirect_url": "http://127.0.0.1/callback",
+  "default_permissions": {
+    "contents": "write",
+    "pull_requests": "write",
+    "metadata": "read"
+  },
+  "default_events": []
+}

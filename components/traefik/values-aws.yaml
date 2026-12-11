@@ -1,0 +1,40 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# AWS: an internal NLB, through the AWS Load Balancer Controller (which must be
+# installed first). The same annotations the kustomize install set; see
+# kmtemplate/containous/traefik/service/traefik-service.yaml for why each one.
+#
+# NEVER set traefik.service.spec.loadBalancerClass here.
+#   - It can only be set when a Service is created, and is immutable after.
+#   - The LBC's mutating webhook (mservice.elbv2.k8s.aws, on Service CREATE)
+#     sets it to service.k8s.aws/nlb on new LoadBalancer Services. So an
+#     agent-installed cluster has it if Traefik's Service was created after the
+#     LBC existed (clusters built from early Aug 2026), and not if it was
+#     created before. Check with:
+#       kubectl -n kube-system get svc traefik -o jsonpath='{.spec.loadBalancerClass}'
+#   - Either way the same controller manages the same NLB: through the class
+#     when it is set, through aws-load-balancer-type: external when it is not.
+#   - Leaving it out of the render is what keeps both cases working. Argo CD
+#     (server-side apply) only manages fields it renders, so it neither adds
+#     nor removes it, and upgrades update the Service in place. Setting it would
+#     conflict on every Service whose value differs, forcing a delete and
+#     recreate -- and a new NLB.
+traefik:
+  service:
+    annotations:
+      # "external" hands the Service to the AWS Load Balancer Controller.
+      service.beta.kubernetes.io/aws-load-balancer-type: "external"
+      # Pod IPs registered directly: real client addresses without
+      # externalTrafficPolicy: Local.
+      service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: "ip"
+      service.beta.kubernetes.io/aws-load-balancer-scheme: "internal"
+      # Named, not discovered: discovery depends on subnet tags the client's
+      # Terraform strips. One subnet per availability zone.
+      service.beta.kubernetes.io/aws-load-balancer-subnets: "{{ .Values.global.gom.aws.nlbSubnets }}"
+      service.beta.kubernetes.io/aws-load-balancer-healthcheck-protocol: "TCP"
+      # Matched on the group's Name tag. Only accepted when the NLB is created:
+      # an NLB created without it has to be replaced to get one.
+      service.beta.kubernetes.io/aws-load-balancer-security-groups: "{{ default (printf \"%s-nlb-sg\" .Values.global.gom.cluster) .Values.global.gom.aws.nlbSecurityGroup }}"
+      # Off by default once a frontend group is given; without it the
+      # controller stops maintaining NLB -> pod rules and traffic is dropped.
+      service.beta.kubernetes.io/aws-load-balancer-manage-backend-security-group-rules: "true"

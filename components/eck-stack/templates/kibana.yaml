@@ -1,0 +1,35 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Kibana, as kmtemplate's kibana.yaml. Its state lives in Elasticsearch.
+apiVersion: kibana.k8s.elastic.co/v1
+kind: Kibana
+metadata:
+  name: {{ .Values.names.kibana }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    scrape: kb
+spec:
+  version: {{ .Values.stackVersion }}
+  count: 1
+  elasticsearchRef:
+    name: {{ .Values.names.elasticsearch }}
+  podTemplate:
+    spec:
+      affinity:
+        {{- include "gom-eck.skuAffinity" . | nindent 8 }}
+      tolerations:
+        {{- include "gom-eck.skuTolerations" . | nindent 6 }}
+      containers:
+      - name: kibana
+        resources:
+          {{- toYaml .Values.kibana.resources | nindent 10 }}
+        env:
+          - name: NODE_OPTIONS
+            value: "--max-old-space-size=4096"
+  config:
+    server:
+      # As before. Not the address users reach Kibana on (that is the
+      # kibana-web-ui route); kept so the config, and so the pod, is unchanged.
+      publicBaseUrl: https://quickstart-kb-http:5601
+    xpack.apm.ui:
+      maxTraceItems: 10000

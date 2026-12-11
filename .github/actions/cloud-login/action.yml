@@ -1,0 +1,201 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+name: Cloud login
+description: >
+  Sign in to AWS, Azure or Google Cloud for the rest of the job. On the core
+  stack's own runners (CodeBuild or Fargate on AWS, Container Apps on Azure,
+  Cloud Run on Google Cloud) the identity is the runner's, so nothing secret is
+  passed; on GitHub-hosted runners it is OIDC.
+
+inputs:
+  cloud:
+    description: aws | azure | gcp
+    required: true
+  # AWS
+  aws_region:
+    description: Region of the cluster.
+    required: false
+    default: ""
+  aws_auth:
+    description: >
+      ambient: use the runner's credentials (CodeBuild project role), and
+      assume aws_role_arn from them when given. oidc: GitHub OIDC straight
+      into aws_role_arn (GitHub-hosted runners).
+    required: false
+    default: ambient
+  aws_role_arn:
+    description: >
+      Role to assume, e.g. EKSManagerAdminRole in the workload account. Empty
+      with aws_auth=ambient keeps the runner's own role.
+    required: false
+    default: ""
+  # Azure
+  azure_auth:
+    description: >
+      identity: the runner's managed identity (Container Apps job). oidc:
+      a federated credential on azure_client_id (GitHub-hosted runners).
+    required: false
+    default: identity
+  azure_client_id:
+    description: >
+      Client ID of the user-assigned identity (identity) or the app
+      registration (oidc).
+    required: false
+    default: ""
+  azure_tenant_id:
+    description: Tenant ID.
+    required: false
+    default: ""
+  azure_subscription_id:
+    description: Subscription of the cluster.
+    required: false
+    default: ""
+  # Google Cloud
+  gcp_auth:
+    description: >
+      ambient: the runner's own service account (from the metadata server, as
+      on Cloud Run). oidc: Workload Identity Federation from GitHub
+      (GitHub-hosted runners), as gcp_service_account.
+    required: false
+    default: ambient
+  gcp_project:
+    description: Project of the cluster.
+    required: false
+    default: ""
+  gcp_workload_identity_provider:
+    description: With oidc, the provider (projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>).
+    required: false
+    default: ""
+  gcp_service_account:
+    description: With oidc, the service account to act as.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    # A local test cluster (k3s; examples/k3s): the runner's own environment
+    # says so, GOM_LOCAL_CLUSTER=true. There is no cloud to sign in to, so
+    # every step below is skipped; kube-context then refuses any cluster that
+    # is not k3s. Never set on a cloud runner.
+    - name: Local cluster
+      shell: bash
+      run: |
+        if [ "${GOM_LOCAL_CLUSTER:-}" = true ]; then
+          echo "GOM_LOCAL_CLUSTER=true" >> "$GITHUB_ENV"
+          echo "GOM_LOCAL_CLUSTER=true on this runner: a local test cluster, no cloud sign-in."
+        fi
+
+    - name: Check inputs
+      if: env.GOM_LOCAL_CLUSTER != 'true'
+      shell: bash
+      env:
+        CLOUD: ${{ inputs.cloud }}
+        AWS_REGION_IN: ${{ inputs.aws_region }}
+        AWS_AUTH: ${{ inputs.aws_auth }}
+        AWS_ROLE: ${{ inputs.aws_role_arn }}
+        AZ_AUTH: ${{ inputs.azure_auth }}
+        AZ_SUB: ${{ inputs.azure_subscription_id }}
+        AZ_TENANT: ${{ inputs.azure_tenant_id }}
+        AZ_CLIENT: ${{ inputs.azure_client_id }}
+        GCP_AUTH: ${{ inputs.gcp_auth }}
+        GCP_PROJECT: ${{ inputs.gcp_project }}
+        GCP_WIP: ${{ inputs.gcp_workload_identity_provider }}
+        GCP_SA: ${{ inputs.gcp_service_account }}
+      run: |
+        set -euo pipefail
+        case "$CLOUD" in
+          aws)
+            [ -n "$AWS_REGION_IN" ] || { echo "::error::aws_region is required on AWS"; exit 1; }
+            case "$AWS_AUTH" in
+              ambient) ;;
+              oidc) [ -n "$AWS_ROLE" ] || { echo "::error::aws_auth=oidc needs aws_role_arn"; exit 1; } ;;
+              *) echo "::error::aws_auth must be ambient or oidc, got '$AWS_AUTH'"; exit 1 ;;
+            esac ;;
+          azure)
+            [ -n "$AZ_SUB" ] || { echo "::error::azure_subscription_id is required on Azure"; exit 1; }
+            case "$AZ_AUTH" in
+              identity) ;;
+              oidc) [ -n "$AZ_CLIENT" ] && [ -n "$AZ_TENANT" ] || { echo "::error::azure_auth=oidc needs azure_client_id and azure_tenant_id"; exit 1; } ;;
+              *) echo "::error::azure_auth must be identity or oidc, got '$AZ_AUTH'"; exit 1 ;;
+            esac ;;
+          gcp)
+            [ -n "$GCP_PROJECT" ] || { echo "::error::gcp_project is required on Google Cloud"; exit 1; }
+            case "$GCP_AUTH" in
+              ambient) ;;
+              oidc) [ -n "$GCP_WIP" ] && [ -n "$GCP_SA" ] || { echo "::error::gcp_auth=oidc needs gcp_workload_identity_provider and gcp_service_account"; exit 1; } ;;
+              *) echo "::error::gcp_auth must be ambient or oidc, got '$GCP_AUTH'"; exit 1 ;;
+            esac ;;
+          *) echo "::error::cloud must be aws, azure or gcp, got '$CLOUD'"; exit 1 ;;
+        esac
+
+    # Ambient with a role: assume it from the runner's credentials. role-chaining
+    # stops the action reaching for an OIDC token the runner may also have.
+    - name: AWS -- assume role from the runner's credentials
+      if: env.GOM_LOCAL_CLUSTER != 'true' && inputs.cloud == 'aws' && inputs.aws_auth == 'ambient' && inputs.aws_role_arn != ''
+      uses: aws-actions/configure-aws-credentials@v6
+      with:
+        aws-region: ${{ inputs.aws_region }}
+        role-to-assume: ${{ inputs.aws_role_arn }}
+        role-chaining: true
+        role-session-name: core-stack-${{ github.run_id }}
+        # Role chaining caps the session at one hour.
+        role-duration-seconds: 3600
+
+    - name: AWS -- OIDC
+      if: env.GOM_LOCAL_CLUSTER != 'true' && inputs.cloud == 'aws' && inputs.aws_auth == 'oidc'
+      uses: aws-actions/configure-aws-credentials@v6
+      with:
+        aws-region: ${{ inputs.aws_region }}
+        role-to-assume: ${{ inputs.aws_role_arn }}
+        role-session-name: core-stack-${{ github.run_id }}
+
+    - name: AWS -- region only (runner's own role)
+      if: env.GOM_LOCAL_CLUSTER != 'true' && inputs.cloud == 'aws' && inputs.aws_auth == 'ambient' && inputs.aws_role_arn == ''
+      shell: bash
+      run: echo "AWS_REGION=${{ inputs.aws_region }}" >> "$GITHUB_ENV"
+
+    - name: Azure -- managed identity
+      if: env.GOM_LOCAL_CLUSTER != 'true' && inputs.cloud == 'azure' && inputs.azure_auth == 'identity'
+      uses: azure/login@v3
+      with:
+        auth-type: IDENTITY
+        client-id: ${{ inputs.azure_client_id }}
+        tenant-id: ${{ inputs.azure_tenant_id }}
+        subscription-id: ${{ inputs.azure_subscription_id }}
+
+    - name: Azure -- OIDC
+      if: env.GOM_LOCAL_CLUSTER != 'true' && inputs.cloud == 'azure' && inputs.azure_auth == 'oidc'
+      uses: azure/login@v3
+      with:
+        client-id: ${{ inputs.azure_client_id }}
+        tenant-id: ${{ inputs.azure_tenant_id }}
+        subscription-id: ${{ inputs.azure_subscription_id }}
+
+    - name: Google Cloud -- OIDC
+      if: env.GOM_LOCAL_CLUSTER != 'true' && inputs.cloud == 'gcp' && inputs.gcp_auth == 'oidc'
+      uses: google-github-actions/auth@v3
+      with:
+        workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+        service_account: ${{ inputs.gcp_service_account }}
+        project_id: ${{ inputs.gcp_project }}
+
+    # Ambient: gcloud takes the runner's service account from the metadata
+    # server by itself; only the project is set.
+    - name: Google Cloud -- project
+      if: env.GOM_LOCAL_CLUSTER != 'true' && inputs.cloud == 'gcp'
+      shell: bash
+      run: |
+        gcloud config set project "${{ inputs.gcp_project }}" --quiet
+        echo "CLOUDSDK_CORE_PROJECT=${{ inputs.gcp_project }}" >> "$GITHUB_ENV"
+
+    - name: Who am I
+      if: env.GOM_LOCAL_CLUSTER != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        case "${{ inputs.cloud }}" in
+          aws) aws sts get-caller-identity --query Arn --output text ;;
+          azure) az account show --query "{subscription:id, user:user.name}" --output tsv ;;
+          gcp) gcloud auth list --filter=status:ACTIVE --format='value(account)'; gcloud config get-value project ;;
+        esac

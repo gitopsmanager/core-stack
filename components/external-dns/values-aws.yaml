@@ -1,0 +1,17 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# AWS: Route 53, the cluster's PRIVATE zone only. The same flags the kustomize
+# install set; see kmtemplate/kubernetes-sigs/external-dns/overlays.
+external-dns:
+  provider:
+    name: aws
+  extraArgs:
+    # The same name exists twice on AWS: a public zone, there only so Let's
+    # Encrypt can validate the wildcard, and a private one holding the
+    # internal NLB addresses. Unfiltered, external-dns writes 10.x addresses
+    # into public DNS, silently: resolution inside the VPC keeps working.
+    aws-zone-type: private
+    # Scopes it to this cluster's zone, so an account holding private zones
+    # for more than one environment does not have every cluster's
+    # external-dns competing over all of them.
+    domain-filter: "{{ .Values.global.gom.dnsZone }}"

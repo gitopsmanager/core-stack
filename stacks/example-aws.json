@@ -1,0 +1,20 @@
+{
+  "$comment": "Copyright (c) 2026 GitOps Manager, S.L. SPDX-License-Identifier: Apache-2.0 -- An EKS cluster's settings for install-core-stack.yml; copy to stacks/<cluster>.json. vpc_id, nlb_subnets and webhook_ca_bundle come from the create's record when BOOTSTRAP_REPO is set.",
+  "cluster": "example-aws",
+  "cloud": "aws",
+  "environment": "dev",
+  "runs_on": "codebuild-client-create-cluster-runner",
+  "aws_region": "eu-west-1",
+  "dns_zone": "use-dev.client.example.com",
+  "zone_prefix": "use-dev",
+  "cd_repo": "client/client-cd",
+  "cd_app_client_id": "Iv23liExampleClient0",
+  "secrets_region": "eu-west-1",
+  "secrets_role_arn": "arn:aws:iam::111122223333:role/EKSManagerAgentRole",
+  "vpc_id": "vpc-0123456789abcdef0",
+  "nlb_subnets": "subnet-0aaaaaaaaaaaaaaaa,subnet-0bbbbbbbbbbbbbbbb,subnet-0cccccccccccccccc",
+  "webhook_ca_bundle": "-----BEGIN CERTIFICATE-----\nMIIB...example...\n-----END CERTIFICATE-----",
+  "github_org": "client",
+  "install_eck": false,
+  "install_redisinsight": false
+}

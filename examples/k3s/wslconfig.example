@@ -1,0 +1,30 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+#
+# WSL settings for the local k3s test cluster (examples/k3s), on Windows.
+#
+# podman's machine is a WSL distribution, and WSL gives every distribution
+# half of the PC's memory by default. The whole core stack with the Elastic
+# stack (install_eck) uses about 12 GB inside k3s, so the default is too
+# small on a 16 GB PC and k3s starts stopping pods.
+#
+# To use: copy this file to %UserProfile%\.wslconfig (C:\Users\<you>\.wslconfig),
+# then restart WSL so it is read:
+#
+#     podman machine stop
+#     wsl --shutdown
+#     podman machine start
+#
+# The settings apply to every WSL distribution on the PC, not only podman's.
+
+[wsl2]
+# With the Elastic stack: 16GB. Without it ("install_eck": false in the
+# stack file), 8GB is enough.
+memory=16GB
+processors=8
+# Room for a short peak while the Elastic stack starts.
+swap=4GB
+
+[experimental]
+# Hand memory the cluster no longer uses back to Windows, a little at a time.
+autoMemoryReclaim=gradual

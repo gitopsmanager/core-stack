@@ -1,0 +1,45 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+name: Apply CRDs
+description: >
+  Apply a component's CRDs (base/crds.yaml from render-component) to the
+  cluster with a server-side apply, and wait until each is Established. Argo
+  CD never applies CRDs: the render keeps them out of what it syncs, so a sync
+  or a rollback cannot change or delete one. Refuses a CRD that no longer
+  lists a version the cluster has stored objects in. Backups and storage
+  migration are not done here (docs/upgrading.md).
+
+inputs:
+  crds_file:
+    description: "The CRDs to apply. Empty: nothing to do."
+    required: false
+    default: ""
+  field_manager:
+    description: The server-side apply field manager.
+    required: false
+    default: core-stack
+  timeout_seconds:
+    description: How long to wait for each CRD to be Established.
+    required: false
+    default: "120"
+
+outputs:
+  created:
+    description: The CRDs that did not exist before, one per line.
+    value: ${{ steps.apply.outputs.created }}
+  updated:
+    description: The CRDs that existed and were applied over, one per line.
+    value: ${{ steps.apply.outputs.updated }}
+
+runs:
+  using: composite
+  steps:
+    - name: Apply CRDs
+      id: apply
+      if: inputs.crds_file != ''
+      shell: bash
+      env:
+        CRDS_FILE: ${{ inputs.crds_file }}
+        FIELD_MANAGER: ${{ inputs.field_manager }}
+        TIMEOUT: ${{ inputs.timeout_seconds }}
+      run: python3 "${{ github.action_path }}/apply.py"

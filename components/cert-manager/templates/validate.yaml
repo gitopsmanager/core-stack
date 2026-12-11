@@ -1,0 +1,18 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+Renders nothing. Stops the render, before anything is committed, on a cloud
+this component is not for or a namespace its webhook is not set up for.
+*/ -}}
+{{- $g := .Values.global.gom -}}
+{{- if ne $g.cloud "azure" -}}
+{{- fail (printf "cert-manager is in the core stack for Azure Service Operator, so for AKS only (global.gom.cloud azure), got %q" $g.cloud) -}}
+{{- end -}}
+{{- $_ := required "global.gom.cluster is required" $g.cluster -}}
+{{- if ne .Release.Namespace "cert-manager" -}}
+{{- fail (printf "cert-manager installs into cert-manager, got %q" .Release.Namespace) -}}
+{{- end -}}
+{{- $cm := index .Values "cert-manager" -}}
+{{- if not $cm.crds.keep -}}
+{{- fail "cert-manager.crds.keep must stay true: removing the component must never delete every Certificate on the cluster" -}}
+{{- end -}}

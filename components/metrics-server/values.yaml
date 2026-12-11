@@ -1,0 +1,60 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Vendor defaults for metrics-server, the first layer above the upstream
+# chart's own.
+#
+# Layering, last wins (see render-component):
+#   upstream chart defaults
+#   -> this file
+#   (no values-<cloud>.yaml: nothing differs by cloud)
+#   -> the client's values.<environment>.yaml and values.<cluster>.yaml (in
+#      this folder of their core-stack repo; never shipped or overwritten)
+#   -> global.gom.* and install.* set by the workflow from its inputs
+#
+# Nothing to reproduce from kmtemplate: the platform has never installed
+# metrics-server from a template. On EKS it is the managed add-on, installed
+# with the cluster and upgraded with it; on AKS it is part of the cluster.
+# These are the upstream chart's defaults plus the usual placement.
+#
+# Installing over either of those breaks the metrics API rather than
+# replacing it: the same Deployment, Service and APIService names, with a
+# different (immutable) selector. So the chart refuses both unless told
+# otherwise, below.
+
+global:
+  gom:
+    cloud: ""        # aws | azure
+
+# What the render must be told before it will install anything.
+install:
+  # EKS: true once the metrics-server managed add-on is removed from the
+  # cluster (or it was never there, as on a cluster built elsewhere).
+  eksAddonRemoved: false
+  # AKS: metrics-server is part of the cluster and AKS reconciles it. Only
+  # for an AKS cluster where that is somehow not the case.
+  azure: false
+  # GKE: the same; GKE runs its own.
+  gke: false
+
+metrics-server:
+  # Placement, as every core component does it: only on nodes labelled
+  # sku=<sku>, tolerating that sku's taint. Change both together.
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: sku
+                operator: In
+                values: [general]
+  tolerations:
+    - key: sku
+      operator: Equal
+      value: general
+      effect: NoSchedule
+
+  # The serving certificate stays metrics-server's own, generated in the pod
+  # (the chart's default). The chart's other modes are a Secret rendered into
+  # git (helm), which the render refuses, or cert-manager.
+  tls:
+    type: metrics-server

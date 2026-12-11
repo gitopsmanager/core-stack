@@ -1,0 +1,263 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Install the core stack on a NEW cluster, from a settings file: Actions ->
+# install-core-stack -> Run workflow, with the cluster's name. A create-only
+# reference, like core-stack.yml, which it runs: never over an installed cluster.
+# GENERATED: edits made here are lost at the next release.
+#
+# Settings, later wins (tools/resolve_stack.py, stacks/README.md):
+#   core-stack.yml's defaults
+#   -> the cluster's record from the create, clusters/<cluster>.outputs.json in
+#      the bootstrap repo, when the repository variable BOOTSTRAP_REPO names it
+#   -> stacks/<cluster>.json in this repo
+#   -> the run's optional `config` (a JSON object)
+#
+# The CD repo is written as the CD App: repository variable CD_APP_CLIENT_ID
+# and secret CD_APP_PRIVATE_KEY.
+# Repository variables: CD_APP_CLIENT_ID (the GitHub App that pushes to the CD repo,
+# and reads BOOTSTRAP_REPO), optionally BOOTSTRAP_REPO (owner/name) and
+# CORE_STACK_RUNNER (runs_on, when the stack file doesn't give it).
+# Secret: CD_APP_PRIVATE_KEY, or the secret the stack file names in
+# cd_app_key_secret, for a cluster whose CD repo is written as another App
+# (a local test cluster's, examples/k3s).
+#
+# Last, and only when the stack file says install_example_app: the example app
+# (github.com/gitopsmanager/python-hello) is built and deployed through Argo CD,
+# after every component installed. It proves the path an app of your own takes:
+# build, the CD repo, Argo CD, Traefik, the zone's certificate. It needs the
+# repository secret the stack file names in argocd_password_secret (default
+# ARGOCD_PASSWORD), the password of the account in argocd_username.
+#
+# The run ends with the addresses the cluster serves, as a table in its summary
+# (addresses.yml).
+name: install-core-stack
+
+run-name: "Install the core stack on ${{ inputs.cluster }} -- ${{ inputs.requested_by || github.actor }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      cluster:
+        description: "The cluster: its settings are stacks/<cluster>.json."
+        required: true
+        type: string
+      config:
+        description: Optional. A JSON object of settings that override the files.
+        required: false
+        type: string
+        default: ""
+      requested_by:
+        description: Who asked for it.
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: install-core-stack-${{ inputs.cluster }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      config: ${{ steps.resolve.outputs.config }}
+      example_app: ${{ steps.resolve.outputs.example_app }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Bootstrap repo
+        id: bootstrap
+        if: ${{ vars.BOOTSTRAP_REPO != '' }}
+        env:
+          REPO: ${{ vars.BOOTSTRAP_REPO }}
+        run: |
+          [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "::error::BOOTSTRAP_REPO must be owner/name"; exit 1; }
+          echo "owner=${REPO%%/*}" >> "$GITHUB_OUTPUT"
+          echo "name=${REPO#*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Token for the bootstrap repo
+        id: app
+        if: ${{ vars.BOOTSTRAP_REPO != '' }}
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.CD_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CD_APP_PRIVATE_KEY }}
+          owner: ${{ steps.bootstrap.outputs.owner }}
+          repositories: ${{ steps.bootstrap.outputs.name }}
+
+      # A cluster made some other way has no record: its stack file says it all.
+      - name: The cluster's record from the create
+        if: ${{ vars.BOOTSTRAP_REPO != '' }}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ vars.BOOTSTRAP_REPO }}
+          CLUSTER: ${{ inputs.cluster }}
+        run: |
+          if gh api "repos/$REPO/contents/clusters/$CLUSTER.outputs.json" -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/record.json" 2>/dev/null; then
+            echo "Using $REPO clusters/$CLUSTER.outputs.json"
+          else
+            rm -f "$RUNNER_TEMP/record.json"
+            echo "::notice::$REPO has no clusters/$CLUSTER.outputs.json; the stack file must give the cluster's values."
+          fi
+
+      - name: Resolve the settings
+        id: resolve
+        env:
+          CLUSTER: ${{ inputs.cluster }}
+          CONFIG: ${{ inputs.config }}
+          RUNNER: ${{ vars.CORE_STACK_RUNNER }}
+        run: |
+          record=()
+          [ -f "$RUNNER_TEMP/record.json" ] && record=(--bootstrap-outputs "$RUNNER_TEMP/record.json")
+          python3 tools/resolve_stack.py --cluster "$CLUSTER" --config "$CONFIG" --runner "$RUNNER" "${record[@]}"
+
+  install:
+    needs: resolve
+    uses: ./.github/workflows/core-stack.yml
+    with:
+      runs_on: ${{ fromJSON(needs.resolve.outputs.config).runs_on }}
+      core_stack_repo: ${{ fromJSON(needs.resolve.outputs.config).core_stack_repo }}
+      core_stack_ref: ${{ fromJSON(needs.resolve.outputs.config).core_stack_ref }}
+      cloud: ${{ fromJSON(needs.resolve.outputs.config).cloud }}
+      environment: ${{ fromJSON(needs.resolve.outputs.config).environment }}
+      cluster: ${{ fromJSON(needs.resolve.outputs.config).cluster }}
+      aws_region: ${{ fromJSON(needs.resolve.outputs.config).aws_region }}
+      aws_auth: ${{ fromJSON(needs.resolve.outputs.config).aws_auth }}
+      aws_role_arn: ${{ fromJSON(needs.resolve.outputs.config).aws_role_arn }}
+      azure_auth: ${{ fromJSON(needs.resolve.outputs.config).azure_auth }}
+      azure_client_id: ${{ fromJSON(needs.resolve.outputs.config).azure_client_id }}
+      azure_tenant_id: ${{ fromJSON(needs.resolve.outputs.config).azure_tenant_id }}
+      azure_subscription_id: ${{ fromJSON(needs.resolve.outputs.config).azure_subscription_id }}
+      azure_resource_group: ${{ fromJSON(needs.resolve.outputs.config).azure_resource_group }}
+      gcp_auth: ${{ fromJSON(needs.resolve.outputs.config).gcp_auth }}
+      gcp_project: ${{ fromJSON(needs.resolve.outputs.config).gcp_project }}
+      gcp_location: ${{ fromJSON(needs.resolve.outputs.config).gcp_location }}
+      gcp_workload_identity_provider: ${{ fromJSON(needs.resolve.outputs.config).gcp_workload_identity_provider }}
+      gcp_service_account: ${{ fromJSON(needs.resolve.outputs.config).gcp_service_account }}
+      cd_repo: ${{ fromJSON(needs.resolve.outputs.config).cd_repo }}
+      cd_branch: ${{ fromJSON(needs.resolve.outputs.config).cd_branch }}
+      cd_app_client_id: ${{ fromJSON(needs.resolve.outputs.config).cd_app_client_id }}
+      requested_by: ${{ fromJSON(needs.resolve.outputs.config).requested_by }}
+      request_id: ${{ fromJSON(needs.resolve.outputs.config).request_id }}
+      aso_client_id: ${{ fromJSON(needs.resolve.outputs.config).aso_client_id }}
+      secrets_role_arn: ${{ fromJSON(needs.resolve.outputs.config).secrets_role_arn }}
+      key_vault_name: ${{ fromJSON(needs.resolve.outputs.config).key_vault_name }}
+      dns_zone: ${{ fromJSON(needs.resolve.outputs.config).dns_zone }}
+      dns_zone_subscription_id: ${{ fromJSON(needs.resolve.outputs.config).dns_zone_subscription_id }}
+      dns_zone_resource_group: ${{ fromJSON(needs.resolve.outputs.config).dns_zone_resource_group }}
+      dns_zone_type: ${{ fromJSON(needs.resolve.outputs.config).dns_zone_type }}
+      secrets_region: ${{ fromJSON(needs.resolve.outputs.config).secrets_region }}
+      aws_identity: ${{ fromJSON(needs.resolve.outputs.config).aws_identity }}
+      eso_role_arn: ${{ fromJSON(needs.resolve.outputs.config).eso_role_arn }}
+      eso_client_id: ${{ fromJSON(needs.resolve.outputs.config).eso_client_id }}
+      gcp_secrets_project: ${{ fromJSON(needs.resolve.outputs.config).gcp_secrets_project }}
+      gcp_eso_service_account: ${{ fromJSON(needs.resolve.outputs.config).gcp_eso_service_account }}
+      platform_identities: ${{ fromJSON(needs.resolve.outputs.config).platform_identities }}
+      zone_prefix: ${{ fromJSON(needs.resolve.outputs.config).zone_prefix }}
+      vpc_id: ${{ fromJSON(needs.resolve.outputs.config).vpc_id }}
+      lbc_role_arn: ${{ fromJSON(needs.resolve.outputs.config).lbc_role_arn }}
+      webhook_ca_bundle: ${{ fromJSON(needs.resolve.outputs.config).webhook_ca_bundle }}
+      cost_tag_name: ${{ fromJSON(needs.resolve.outputs.config).cost_tag_name }}
+      cost_tag_value: ${{ fromJSON(needs.resolve.outputs.config).cost_tag_value }}
+      external_dns_role_arn: ${{ fromJSON(needs.resolve.outputs.config).external_dns_role_arn }}
+      dns_zone_tenant_id: ${{ fromJSON(needs.resolve.outputs.config).dns_zone_tenant_id }}
+      external_dns_client_id: ${{ fromJSON(needs.resolve.outputs.config).external_dns_client_id }}
+      dns_zone_project: ${{ fromJSON(needs.resolve.outputs.config).dns_zone_project }}
+      gcp_external_dns_service_account: ${{ fromJSON(needs.resolve.outputs.config).gcp_external_dns_service_account }}
+      nlb_subnets: ${{ fromJSON(needs.resolve.outputs.config).nlb_subnets }}
+      nlb_security_group: ${{ fromJSON(needs.resolve.outputs.config).nlb_security_group }}
+      load_balancer_ip: ${{ fromJSON(needs.resolve.outputs.config).load_balancer_ip }}
+      cluster_autoscaler_role_arn: ${{ fromJSON(needs.resolve.outputs.config).cluster_autoscaler_role_arn }}
+      eks_addon_removed: ${{ fromJSON(needs.resolve.outputs.config).eks_addon_removed }}
+      allow_azure: ${{ fromJSON(needs.resolve.outputs.config).allow_azure }}
+      oidc_client_id: ${{ fromJSON(needs.resolve.outputs.config).oidc_client_id }}
+      oidc_issuer_url: ${{ fromJSON(needs.resolve.outputs.config).oidc_issuer_url }}
+      oidc_scopes: ${{ fromJSON(needs.resolve.outputs.config).oidc_scopes }}
+      oidc_use_access_token: ${{ fromJSON(needs.resolve.outputs.config).oidc_use_access_token }}
+      oidc_secret_store: ${{ fromJSON(needs.resolve.outputs.config).oidc_secret_store }}
+      github_org: ${{ fromJSON(needs.resolve.outputs.config).github_org }}
+      arc_mode: ${{ fromJSON(needs.resolve.outputs.config).arc_mode }}
+      arc_instances: ${{ fromJSON(needs.resolve.outputs.config).arc_instances }}
+      build_runner_name: ${{ fromJSON(needs.resolve.outputs.config).build_runner_name }}
+      deploy_runner_name: ${{ fromJSON(needs.resolve.outputs.config).deploy_runner_name }}
+      runner_group: ${{ fromJSON(needs.resolve.outputs.config).runner_group }}
+      arc_push_client_id: ${{ fromJSON(needs.resolve.outputs.config).arc_push_client_id }}
+      webhook_secret_key: ${{ fromJSON(needs.resolve.outputs.config).webhook_secret_key }}
+      webhook_channel: ${{ fromJSON(needs.resolve.outputs.config).webhook_channel }}
+      webhook_username: ${{ fromJSON(needs.resolve.outputs.config).webhook_username }}
+      removed_pools: ${{ fromJSON(needs.resolve.outputs.config).removed_pools }}
+      verify_timeout_minutes: ${{ fromJSON(needs.resolve.outputs.config).verify_timeout_minutes }}
+      rollback_on_failure: ${{ fromJSON(needs.resolve.outputs.config).rollback_on_failure }}
+      install_aws_load_balancer_controller: ${{ fromJSON(needs.resolve.outputs.config).install_aws_load_balancer_controller }}
+      install_metrics_server: ${{ fromJSON(needs.resolve.outputs.config).install_metrics_server }}
+      install_headlamp: ${{ fromJSON(needs.resolve.outputs.config).install_headlamp }}
+      install_argo_workflows: ${{ fromJSON(needs.resolve.outputs.config).install_argo_workflows }}
+      install_redisinsight: ${{ fromJSON(needs.resolve.outputs.config).install_redisinsight }}
+      install_arc: ${{ fromJSON(needs.resolve.outputs.config).install_arc }}
+      install_aks_node_termination_handler: ${{ fromJSON(needs.resolve.outputs.config).install_aks_node_termination_handler }}
+      install_eck: ${{ fromJSON(needs.resolve.outputs.config).install_eck }}
+      install_node_pool_operator: ${{ fromJSON(needs.resolve.outputs.config).install_node_pool_operator }}
+    secrets:
+      cd_app_private_key: ${{ secrets[fromJSON(needs.resolve.outputs.config).cd_app_key_secret] }}
+
+  # The example app, when the stack file asks for it. `needs: install` without
+  # an always(): it runs only when every component above installed.
+  #
+  # @main: the example has no release branches.
+  example-app:
+    needs: [resolve, install]
+    if: ${{ fromJSON(needs.resolve.outputs.config).install_example_app }}
+    permissions:
+      contents: read
+      id-token: write
+      actions: read
+    uses: gitopsmanager/python-hello/.github/workflows/build-and-deploy.yml@main
+    with:
+      push: ${{ fromJSON(needs.resolve.outputs.config).example_app_push }}
+      target_environment: ${{ fromJSON(needs.resolve.outputs.config).environment }}
+      target_cluster: ${{ fromJSON(needs.resolve.outputs.config).cluster }}
+      deploy_runner: ${{ fromJSON(needs.resolve.outputs.config).runs_on }}
+      cd_repo_org: ${{ fromJSON(needs.resolve.outputs.example_app).cd_repo_org }}
+      cd_repo: ${{ fromJSON(needs.resolve.outputs.example_app).cd_repo }}
+      env_map: ${{ fromJSON(needs.resolve.outputs.example_app).env_map }}
+      load_registry: ${{ fromJSON(needs.resolve.outputs.config).example_app_registry }}
+    secrets:
+      # The deploy takes the CD App by these names; the client ID serves as
+      # the App's ID.
+      CONTINUOUS_DEPLOYMENT_GH_APP_ID: ${{ fromJSON(needs.resolve.outputs.config).cd_app_client_id }}
+      CONTINUOUS_DEPLOYMENT_GH_APP_PRIVATE_KEY: ${{ secrets[fromJSON(needs.resolve.outputs.config).cd_app_key_secret] }}
+      ARGOCD_USERNAME: ${{ fromJSON(needs.resolve.outputs.config).argocd_username }}
+      ARGOCD_PASSWORD: ${{ secrets[fromJSON(needs.resolve.outputs.config).argocd_password_secret] }}
+
+  # The addresses the cluster now serves, at the foot of the run's summary.
+  # Also after a failed install, for what did install; not when the settings
+  # themselves could not be read.
+  addresses:
+    needs: [resolve, install, example-app]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' }}
+    uses: ./.github/workflows/addresses.yml
+    with:
+      runs_on: ${{ fromJSON(needs.resolve.outputs.config).runs_on }}
+      core_stack_repo: ${{ fromJSON(needs.resolve.outputs.config).core_stack_repo }}
+      core_stack_ref: ${{ fromJSON(needs.resolve.outputs.config).core_stack_ref }}
+      cloud: ${{ fromJSON(needs.resolve.outputs.config).cloud }}
+      cluster: ${{ fromJSON(needs.resolve.outputs.config).cluster }}
+      aws_region: ${{ fromJSON(needs.resolve.outputs.config).aws_region }}
+      aws_auth: ${{ fromJSON(needs.resolve.outputs.config).aws_auth }}
+      aws_role_arn: ${{ fromJSON(needs.resolve.outputs.config).aws_role_arn }}
+      azure_auth: ${{ fromJSON(needs.resolve.outputs.config).azure_auth }}
+      azure_client_id: ${{ fromJSON(needs.resolve.outputs.config).azure_client_id }}
+      azure_tenant_id: ${{ fromJSON(needs.resolve.outputs.config).azure_tenant_id }}
+      azure_subscription_id: ${{ fromJSON(needs.resolve.outputs.config).azure_subscription_id }}
+      azure_resource_group: ${{ fromJSON(needs.resolve.outputs.config).azure_resource_group }}
+      gcp_auth: ${{ fromJSON(needs.resolve.outputs.config).gcp_auth }}
+      gcp_project: ${{ fromJSON(needs.resolve.outputs.config).gcp_project }}
+      gcp_location: ${{ fromJSON(needs.resolve.outputs.config).gcp_location }}
+      gcp_workload_identity_provider: ${{ fromJSON(needs.resolve.outputs.config).gcp_workload_identity_provider }}
+      gcp_service_account: ${{ fromJSON(needs.resolve.outputs.config).gcp_service_account }}

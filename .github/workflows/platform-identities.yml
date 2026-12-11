@@ -1,0 +1,226 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# The platform components' identities on one cluster, made by its operator
+# (components/platform-identities): on EKS the ACK iam-controller's roles
+# EKSManager-plat-<cluster>-{autoscaler,lbc,eso} under EKSManagerPlatformBoundary
+# and the eks-controller's Pod Identity associations; on AKS Azure Service
+# Operator's managed identities for External Secrets and external-dns, their
+# federated credentials and their role assignments (setup's fixed list only).
+#
+# Only for a cluster created with platform_identities on (the create makes no
+# platform roles of its own then). Runs after the operator and before the
+# components that use the identities. Release platform-identities in nodepools.
+#
+# Before this, on the cluster: Argo CD and its infra project, and the operator
+# (ack-eks-controller + ack-iam-controller on EKS; cert-manager + Azure Service
+# Operator on AKS) with its own identity from the create.
+name: platform-identities
+
+on:
+  workflow_call:
+    inputs:
+      runs_on:
+        type: string
+        required: true
+      core_stack_ref:
+        description: Tag or commit of this repo to install from. Pin it.
+        type: string
+        required: true
+      core_stack_repo:
+        description: owner/name of this repo.
+        type: string
+        required: true
+      cloud:
+        description: aws or azure (anything else stops the render)
+        type: string
+        required: true
+      environment:
+        type: string
+        required: true
+      cluster:
+        type: string
+        required: true
+      # AWS
+      aws_region:
+        type: string
+        required: false
+        default: ""
+      aws_auth:
+        type: string
+        required: false
+        default: ambient
+      aws_role_arn:
+        type: string
+        required: false
+        default: ""
+      # Azure
+      azure_auth:
+        type: string
+        required: false
+        default: identity
+      azure_client_id:
+        type: string
+        required: false
+        default: ""
+      azure_tenant_id:
+        type: string
+        required: false
+        default: ""
+      azure_subscription_id:
+        type: string
+        required: false
+        default: ""
+      azure_resource_group:
+        type: string
+        required: false
+        default: ""
+      gcp_auth:
+        description: "Google Cloud. ambient: the runner's own service account (GitOps Manager's runners). oidc: Workload Identity Federation from GitHub (gcp_workload_identity_provider, gcp_service_account)."
+        type: string
+        required: false
+        default: ambient
+      gcp_project:
+        description: Google Cloud. The cluster's project.
+        type: string
+        required: false
+        default: ""
+      gcp_location:
+        description: Google Cloud. The cluster's location (region or zone).
+        type: string
+        required: false
+        default: ""
+      gcp_workload_identity_provider:
+        description: Google Cloud. With gcp_auth=oidc, the Workload Identity provider (projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>).
+        type: string
+        required: false
+        default: ""
+      gcp_service_account:
+        description: Google Cloud. With gcp_auth=oidc, the service account to act as.
+        type: string
+        required: false
+        default: ""
+      # CD repo
+      # The identities' inputs
+      secrets_role_arn:
+        description: AWS. EKSManagerAgentRole in the shared services account, External Secrets' hop (the external-secrets component's own input).
+        type: string
+        required: false
+        default: ""
+      key_vault_name:
+        description: Azure. The vault External Secrets reads (its identity gets Key Vault Secrets User on it).
+        type: string
+        required: false
+        default: ""
+      dns_zone:
+        description: The cluster's DNS zone (external-dns's identity gets the zone contributor role on it, Azure).
+        type: string
+        required: false
+        default: ""
+      dns_zone_subscription_id:
+        description: Azure. The zone's subscription, when not the cluster's.
+        type: string
+        required: false
+        default: ""
+      dns_zone_resource_group:
+        description: Azure. The zone's resource group.
+        type: string
+        required: false
+        default: ""
+      dns_zone_type:
+        description: Azure. private (default) or public.
+        type: string
+        required: false
+        default: private
+      cd_repo:
+        type: string
+        required: true
+      cd_branch:
+        type: string
+        required: false
+        default: main
+      cd_app_client_id:
+        type: string
+        required: false
+        default: ""
+      rollback_on_failure:
+        type: boolean
+        required: false
+        default: true
+      render_only:
+        description: Render, upload the folder as an artifact, and stop (install-component's render_only).
+        type: boolean
+        required: false
+        default: false
+      client_ref:
+        description: Optional, the commit the client's own files are read from (install-component's client_ref).
+        type: string
+        required: false
+        default: ""
+      requested_by:
+        type: string
+        required: false
+        default: ""
+      request_id:
+        type: string
+        required: false
+        default: ""
+    secrets:
+      cd_app_private_key:
+        required: false
+    outputs:
+      commit_sha:
+        value: ${{ jobs.ack-iam-controller.outputs.commit_sha }}
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  platform-identities:
+    uses: ./.github/workflows/install-component.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      component: platform-identities
+      namespace: nodepools
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      # Empty lines (unset options) are skipped by the render.
+      set_values: |
+        global.gom.cloud=${{ inputs.cloud }}
+        global.gom.cluster=${{ inputs.cluster }}
+        ${{ inputs.cloud == 'aws' && format('global.gom.aws.region={0}', inputs.aws_region) || '' }}
+        ${{ inputs.cloud == 'aws' && format('global.gom.aws.secretsRoleArn={0}', inputs.secrets_role_arn) || '' }}
+        ${{ inputs.cloud == 'azure' && format('global.gom.azure.subscriptionId={0}', inputs.azure_subscription_id) || '' }}
+        ${{ inputs.cloud == 'azure' && format('global.gom.azure.resourceGroup={0}', inputs.azure_resource_group) || '' }}
+        ${{ inputs.cloud == 'azure' && format('global.gom.azure.keyVaultName={0}', inputs.key_vault_name) || '' }}
+        ${{ inputs.cloud == 'azure' && format('global.gom.azure.dnsZone={0}', inputs.dns_zone) || '' }}
+        ${{ inputs.cloud == 'azure' && format('global.gom.azure.dnsZoneResourceGroup={0}', inputs.dns_zone_resource_group) || '' }}
+        ${{ inputs.cloud == 'azure' && inputs.dns_zone_subscription_id != '' && format('global.gom.azure.dnsZoneSubscriptionId={0}', inputs.dns_zone_subscription_id) || '' }}
+        ${{ inputs.cloud == 'azure' && format('global.gom.azure.dnsZoneType={0}', inputs.dns_zone_type) || '' }}
+      pre_render: components/platform-identities/pre-render.py
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+      render_only: ${{ inputs.render_only }}
+      client_ref: ${{ inputs.client_ref }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}

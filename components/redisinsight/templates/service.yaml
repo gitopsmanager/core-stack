@@ -1,0 +1,18 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Same name and port as before: the routes, and any links, use
+# redisinsight-service:80.
+apiVersion: v1
+kind: Service
+metadata:
+  name: redisinsight-service
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gom-redisinsight.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: 80
+      targetPort: 5540
+  selector:
+    {{- include "gom-redisinsight.selectorLabels" . | nindent 4 }}

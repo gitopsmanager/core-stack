@@ -1,0 +1,55 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+EKS: one ACK Nodegroup per pool, as ensure_nodegroup created it (the values
+come resolved from pre-render.py).
+
+  adoption-policy adopt-or-create  an existing node group of this name is
+                                   taken over (its file was written from it),
+                                   a missing one is created
+  ignore-field-drift desiredSize   the cluster-autoscaler owns the count: ACK
+                                   sets it at create (Min) and never puts it
+                                   back. Min and max still go to AWS.
+*/ -}}
+{{- if eq .Values.resolved.cloud "aws" }}
+{{- $r := .Values.resolved }}
+{{- range $p := $r.pools }}
+---
+apiVersion: eks.services.k8s.aws/v1alpha1
+kind: Nodegroup
+metadata:
+  name: {{ $p.k8sName }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: gitops-manager-nodepools
+    nodepools.gitopsmanager.io/sku: {{ $p.sku | quote }}
+  annotations:
+    services.k8s.aws/adoption-policy: adopt-or-create
+    services.k8s.aws/adoption-fields: {{ dict "name" $p.name "clusterName" $r.cluster | toJson | quote }}
+    services.k8s.aws/ignore-field-drift: spec.scalingConfig.desiredSize
+spec:
+  name: {{ $p.name | quote }}
+  clusterName: {{ $r.cluster | quote }}
+  nodeRole: {{ $p.nodeRole | quote }}
+  version: {{ $p.version | quote }}
+  amiType: {{ $p.amiType }}
+  capacityType: {{ $p.capacityType }}
+  instanceTypes:
+    - {{ $p.instanceType | quote }}
+  {{- if $p.diskSize }}
+  diskSize: {{ $p.diskSize }}
+  {{- end }}
+  subnets:
+    {{- toYaml $p.subnets | nindent 4 }}
+  scalingConfig:
+    minSize: {{ $p.minSize }}
+    maxSize: {{ $p.maxSize }}
+    desiredSize: {{ $p.desiredSize }}
+  labels:
+    {{- toYaml $p.labels | nindent 4 }}
+  taints:
+    {{- toYaml $p.taints | nindent 4 }}
+  tags:
+    {{- toYaml $p.tags | nindent 4 }}
+{{- end }}
+{{- end }}

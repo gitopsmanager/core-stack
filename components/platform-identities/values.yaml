@@ -1,0 +1,38 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# The platform components' identities (Chart.yaml). Release
+# platform-identities in nodepools.
+#
+# Layering, last wins (render-component):
+#   this file
+#   -> resolved:, written by pre-render.py from the cloud (the account, the
+#      vault and zone IDs, the OIDC issuer)
+#   -> global.gom.* set by the workflow from its inputs
+
+global:
+  gom:
+    cloud: ""        # aws or azure
+    cluster: ""
+    aws:
+      region: ""
+    azure:
+      subscriptionId: ""
+      resourceGroup: ""
+
+# Which components get an identity. Each is made only for its cloud.
+components:
+  aws:
+    # Keys are short: the role is EKSManager-plat-<cluster>-<key>, 64 at most.
+    autoscaler: {namespace: kube-system, serviceAccount: cluster-autoscaler}
+    lbc: {namespace: kube-system, serviceAccount: aws-load-balancer-controller}
+    eso: {namespace: external-secrets, serviceAccount: external-secrets}
+  azure:
+    external-secrets: {namespace: external-secrets, serviceAccount: external-secrets}
+    external-dns: {namespace: kube-system, serviceAccount: external-dns}
+
+# Written by pre-render.py at render time; empty here so a render without it
+# stops (templates/validate.yaml).
+#   aws:   accountId, secretsRoleArn (ESO's hop: EKSManagerAgentRole in the
+#          shared services account)
+#   azure: location, issuer, keyVaultId, dnsZoneIds (list)
+resolved: {}

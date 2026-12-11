@@ -1,0 +1,22 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v2
+name: headlamp
+description: >
+  GitOps Manager core stack: Headlamp, the cluster UI, signed in through Entra
+  ID. A wrapper around the upstream chart that adds the OIDC settings and the
+  zone certificate (ExternalSecrets) and the routes, and sets the vendor
+  defaults.
+type: application
+# The wrapper's own version. Bumped when anything in this folder changes,
+# including the dependency below.
+version: 0.1.0
+# The Headlamp version the pinned upstream chart ships: the 2026Q3 release's.
+appVersion: "0.45.0"
+dependencies:
+  # Pinned exactly, to the chart the 2026Q3 release ships (kmcore's manifests
+  # were rendered from headlamp-0.45.0). Renovate proposes bumps; nothing
+  # floats.
+  - name: headlamp
+    version: 0.45.0
+    repository: https://kubernetes-sigs.github.io/headlamp/

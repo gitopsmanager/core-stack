@@ -1,0 +1,77 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- if .Values.defaultRetainStorageClass.enabled }}
+{{- /*
+default-retain, which the Elasticsearch volumes ask for. Written out here, not
+taken from values, on purpose: every field below except the annotations is
+immutable, and each one is byte-identical to kmtemplate's
+operator/overlays/default-retain-<cloud>.yaml. Change nothing here without
+reading that file and kubeapi.create_retain_storage_class.
+*/}}
+{{- if .Values.global.gom.local }}
+# A local test cluster (examples/k3s): k3s's own local-path provisioner, a
+# folder on the node. It cannot grow a volume and does not enforce its size.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: default-retain
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "-1"
+provisioner: rancher.io/local-path
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer
+{{- else if eq .Values.global.gom.cloud "aws" }}
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: default-retain
+  annotations:
+    # Never pruned or deleted by Argo CD. Bound volumes don't need their
+    # class, but a resize does, and a recreated class could differ.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    # Before anything that could create a claim against it.
+    argocd.argoproj.io/sync-wave: "-1"
+provisioner: ebs.csi.aws.com
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true
+parameters:
+  type: gp3
+  # Encrypted at rest with the AWS-managed EBS key (no kmsKeyId).
+  encrypted: "true"
+{{- else if eq .Values.global.gom.cloud "azure" }}
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: default-retain
+  labels:
+    addonmanager.kubernetes.io/mode: EnsureExists
+    kubernetes.io/cluster-service: "true"
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "-1"
+provisioner: disk.csi.azure.com
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true
+parameters:
+  skuName: StandardSSD_LRS
+{{- else if eq .Values.global.gom.cloud "gcp" }}
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: default-retain
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "-1"
+# New on GKE (no agent-made class to match): the persistent disk CSI driver,
+# balanced disks, encrypted at rest by Google by default.
+provisioner: pd.csi.storage.gke.io
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true
+parameters:
+  type: pd-balanced
+{{- end }}
+{{- end }}

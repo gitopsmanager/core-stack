@@ -1,0 +1,224 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Argo CD on one cluster, managing itself from the CD repo. Run after
+# external-secrets.yml.
+#
+# Argo CD is first installed by Terraform when the cluster is created
+# (eksmanager-bootstrap terraform/create-cluster, stage 4-platform): a helm release
+# of this same component, with its ExternalSecrets off, and repo-secret and
+# argocd-secret written directly. This workflow renders it with the
+# ExternalSecrets ON (the component's defaults), commits that and creates the
+# argo-cd Application, so from here on Argo CD manages itself, and:
+#   repo-secret     comes from global-cd-repo-secret in the store, taken over
+#                   by name;
+#   argocd-secret   gets the admin password merged in from
+#                   <cluster>-argocd-admin-secret, keeping Argo CD's own keys;
+#   dns-zone-certs  the zone certificate for the web UI, new.
+#
+# Before this, on the cluster: Argo CD and its infra project (Terraform), and
+# the External Secrets Operator with cloud-secret-store Ready
+# (external-secrets.yml).
+#
+# The web UI routes need Traefik (its IngressRoute kind) and external-dns, which
+# are installed after Argo CD. So core-stack.yml runs this twice: first with
+# web_ui false, then, once external-dns and Traefik are healthy, with web_ui
+# true. Run on its own on a cluster that has Traefik, the default is true.
+#
+# The CD repo URL is https://github.com/<cd_repo>.git, as install-component
+# names it in every Application. Terraform's install must use the same URL, or
+# this first render changes repo-secret and the project's source repos.
+name: argo-cd
+
+on:
+  workflow_call:
+    inputs:
+      runs_on:
+        type: string
+        required: true
+      core_stack_ref:
+        description: Tag or commit of this repo to install from. Pin it.
+        type: string
+        required: true
+      core_stack_repo:
+        description: owner/name of this repo.
+        type: string
+        required: true
+      cloud:
+        description: aws | azure | gcp
+        type: string
+        required: true
+      environment:
+        type: string
+        required: true
+      cluster:
+        type: string
+        required: true
+      # AWS
+      aws_region:
+        type: string
+        required: false
+        default: ""
+      aws_auth:
+        type: string
+        required: false
+        default: ambient
+      aws_role_arn:
+        type: string
+        required: false
+        default: ""
+      # Azure
+      azure_auth:
+        type: string
+        required: false
+        default: identity
+      azure_client_id:
+        type: string
+        required: false
+        default: ""
+      azure_tenant_id:
+        type: string
+        required: false
+        default: ""
+      azure_subscription_id:
+        type: string
+        required: false
+        default: ""
+      azure_resource_group:
+        type: string
+        required: false
+        default: ""
+      gcp_auth:
+        description: "Google Cloud. ambient: the runner's own service account (GitOps Manager's runners). oidc: Workload Identity Federation from GitHub (gcp_workload_identity_provider, gcp_service_account)."
+        type: string
+        required: false
+        default: ambient
+      gcp_project:
+        description: Google Cloud. The cluster's project.
+        type: string
+        required: false
+        default: ""
+      gcp_location:
+        description: Google Cloud. The cluster's location (region or zone).
+        type: string
+        required: false
+        default: ""
+      gcp_workload_identity_provider:
+        description: Google Cloud. With gcp_auth=oidc, the Workload Identity provider (projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>).
+        type: string
+        required: false
+        default: ""
+      gcp_service_account:
+        description: Google Cloud. With gcp_auth=oidc, the service account to act as.
+        type: string
+        required: false
+        default: ""
+      dns_zone:
+        description: The cluster's DNS zone, e.g. use-dev.example.com. The web UI hosts are in it.
+        type: string
+        required: true
+      zone_prefix:
+        description: The zone's prefix, e.g. use-dev. Names the zone certificate in the store.
+        type: string
+        required: true
+      web_ui:
+        description: Render the web UI routes (an Ingress and IngressRoute per host). Needs Traefik and external-dns installed.
+        type: boolean
+        required: false
+        default: true
+      # CD repo
+      cd_repo:
+        type: string
+        required: true
+      cd_branch:
+        type: string
+        required: false
+        default: main
+      cd_app_client_id:
+        type: string
+        required: false
+        default: ""
+      rollback_on_failure:
+        type: boolean
+        required: false
+        default: true
+      render_only:
+        description: Render, upload the folder as an artifact, and stop (install-component's render_only).
+        type: boolean
+        required: false
+        default: false
+      client_ref:
+        description: Optional, the commit the client's own files are read from (install-component's client_ref).
+        type: string
+        required: false
+        default: ""
+      requested_by:
+        type: string
+        required: false
+        default: ""
+      request_id:
+        type: string
+        required: false
+        default: ""
+    secrets:
+      cd_app_private_key:
+        required: false
+    outputs:
+      commit_sha:
+        value: ${{ jobs.argo-cd.outputs.commit_sha }}
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  argo-cd:
+    uses: ./.github/workflows/install-component.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      component: argo-cd
+      # The release Terraform installed: the Application of the same name takes
+      # its objects over (Argo CD tracks them by app.kubernetes.io/instance).
+      release: argo-cd
+      display_suffix: ${{ inputs.web_ui && ' (web UI routes)' || '' }}
+      # Fixed: the routes, the redirect middleware and every Application assume it.
+      namespace: argocd
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      # The ExternalSecrets (repoSecret, adminPassword, zoneCert) are on by
+      # the component's defaults, which a client's values can still turn off
+      # (zoneCert, for a legacy Azure zone).
+      set_values: |
+        global.gom.cloud=${{ inputs.cloud }}
+        global.gom.cluster=${{ inputs.cluster }}
+        global.gom.dnsZone=${{ inputs.dns_zone }}
+        global.gom.zonePrefix=${{ inputs.zone_prefix }}
+        global.gom.cdRepoUrl=https://github.com/${{ inputs.cd_repo }}.git
+        argo-cd.global.domain=${{ inputs.cluster }}-argocd-argocd-web-ui.${{ inputs.dns_zone }}
+      set_typed_values: |
+        webUi.enabled=${{ inputs.web_ui }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+      render_only: ${{ inputs.render_only }}
+      client_ref: ${{ inputs.client_ref }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}

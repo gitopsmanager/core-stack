@@ -1,0 +1,60 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+name: Entra redirect URI
+description: >
+  Add one cluster's Headlamp callback, https://<host>/oidc-callback, to the
+  Headlamp app registration's redirect URIs in Entra ID, as the agent's
+  HeadlampApply did after its apply. Only ever adds: the other clusters'
+  entries are kept. Signs in to Microsoft Graph with the patcher app's
+  credential (the identity bootstrap's create-headlamp-app writes it), never
+  Headlamp's own.
+
+  Two steps, because the credential and the cluster are reached as different
+  identities:
+    read      signed in to the secret store: reads the patcher credential
+              into a file under RUNNER_TEMP
+    register  with kubectl on the cluster: reads the host from Headlamp's
+              Ingress and the client ID from its headlamp-oidc secret, then
+              adds the URI and removes the file
+
+inputs:
+  step:
+    description: read | register
+    required: true
+  cloud:
+    description: aws | azure | gcp
+    required: true
+  secrets_region:
+    description: AWS, read. Region of the shared services Secrets Manager holding /EKSManagerBootstrap/headlamp-patch-url.
+    required: false
+    default: ""
+  key_vault_name:
+    description: Azure, read. The Key Vault holding global-headlamp-patch-url.
+    required: false
+    default: ""
+  gcp_secrets_project:
+    description: Google Cloud, read. The project whose Secret Manager holds global-headlamp-patch-url.
+    required: false
+    default: ""
+  namespace:
+    description: register. Headlamp's namespace.
+    required: false
+    default: headlamp
+
+runs:
+  using: composite
+  steps:
+    - name: Redirect URI (${{ inputs.step }})
+      shell: bash
+      env:
+        STEP: ${{ inputs.step }}
+        CLOUD: ${{ inputs.cloud }}
+        SECRETS_REGION: ${{ inputs.secrets_region }}
+        KEY_VAULT_NAME: ${{ inputs.key_vault_name }}
+        GCP_SECRETS_PROJECT: ${{ inputs.gcp_secrets_project }}
+        HEADLAMP_NAMESPACE: ${{ inputs.namespace }}
+      run: |
+        # A local test cluster (GOM_LOCAL_CLUSTER=true on the runner;
+        # examples/k3s) keeps the patcher credential in its own namespace
+        # gom-local-secrets; register.py reads it from there.
+        python3 "${{ github.action_path }}/register.py"

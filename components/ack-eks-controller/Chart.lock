@@ -1,0 +1,6 @@
+dependencies:
+- name: eks-chart
+  repository: oci://public.ecr.aws/aws-controllers-k8s
+  version: 1.24.3
+digest: sha256:1a7937ff1d07c5af2e333fd222134faa2ee772464a7e00279fd8a7e9f99d8ea2
+generated: "2026-11-03T07:23:10.0361696+01:00"

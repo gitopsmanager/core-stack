@@ -1,0 +1,125 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Vendor defaults for the AWS Load Balancer Controller, the first layer above
+# the upstream chart's own. AWS only: the chart refuses any other cloud.
+#
+# Layering, last wins (see render-component):
+#   upstream chart defaults
+#   -> this file
+#   (no values-<cloud>.yaml: everything here is AWS already)
+#   -> the client's values.<environment>.yaml and values.<cluster>.yaml (in
+#      this folder of their core-stack repo; never shipped or overwritten)
+#   -> global.gom.* set by the workflow from its inputs
+#
+# Reproduces what kmtemplate/eks/aws-load-balancer-controller installed:
+# release aws-load-balancer-controller in kube-system, so the names and the
+# selector (app.kubernetes.io/name + instance, both aws-load-balancer-controller)
+# are the ones already on the cluster; ingress class alb; two replicas; the
+# same args.
+#
+# One deliberate difference: the webhook certificate, per cluster and from the
+# cloud store. See webhookCert and enableCertManager.
+
+# Set by the workflow on every render. Kept under global so the upstream
+# chart's tpl'd values can read them too.
+global:
+  gom:
+    cloud: ""        # aws; anything else stops the render
+    cluster: ""      # the EKS cluster name, as in the env map
+    aws:
+      # Given explicitly so the controller never reads instance metadata, which
+      # pods cannot reach when the node group's IMDS hop limit is 1 (the
+      # setting Pod Identity makes correct). Without them it dies at startup
+      # with "failed to get VPC ID ... context deadline exceeded".
+      region: ""
+      vpcId: ""
+      # How the pod gets its AWS credentials.
+      #   podIdentity: an EKS Pod Identity association on
+      #     kube-system/aws-load-balancer-controller, made when the cluster is
+      #     created, against EKSManager-<cluster>-aws-lbc. Nothing goes on the
+      #     service account, and this chart does not create the association.
+      #   irsa: the role ARN below goes on the service account. The role's
+      #     trust policy must then allow the cluster's OIDC provider.
+      identity: podIdentity
+      # Required with irsa; with podIdentity it is not used here.
+      lbcRoleArn: ""
+      # Required. Base64 of the webhook CA's PEM: every webhook's caBundle.
+      # Terraform makes the CA with the cluster and records the PEM in the
+      # bootstrap repo (clusters/<cluster>.outputs.json,
+      # aws_lbc_webhook_ca_pem); the workflow's webhook_ca_bundle input takes
+      # the PEM and encodes it.
+      webhookCaBundle: ""
+
+# The webhook's serving certificate: the Secret aws-load-balancer-tls (the
+# name the chart's Deployment mounts), with tls.crt, tls.key and ca.crt, from
+# an ExternalSecret. The store key holds JSON with those three properties,
+# written by Terraform at cluster create (eksmanager-bootstrap 4-platform):
+# a CA and a serving certificate for
+# aws-load-balancer-webhook-service.kube-system[.svc[.cluster.local]], both
+# 10 years, unique to the cluster.
+webhookCert:
+  # The Secret the chart's Deployment mounts. Must match render-drop.yaml.
+  secretName: aws-load-balancer-tls
+  # Empty means /EKSManager/<cluster>-aws-lbc-webhook-tls.
+  remoteKey: ""
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: cloud-secret-store
+
+aws-load-balancer-controller:
+  # The service account is the wrapper's (templates/serviceaccount.yaml), so
+  # its identity annotation can follow global.gom. Same name as before: the
+  # Pod Identity association is bound to it.
+  serviceAccount:
+    create: false
+    name: aws-load-balancer-controller
+
+  clusterName: "{{ .Values.global.gom.cluster }}"
+  region: "{{ .Values.global.gom.aws.region }}"
+  vpcId: "{{ .Values.global.gom.aws.vpcId }}"
+  ingressClass: alb
+  replicaCount: 2
+
+  # The Service mutator webhook (mservice.elbv2.k8s.aws), on as in kmcore and
+  # the chart's default; set explicitly so it is a decision, not an accident.
+  # On Service CREATE it sets spec.loadBalancerClass: service.k8s.aws/nlb on
+  # LoadBalancer Services. That field is immutable, so the webhook only ever
+  # affects new Services: existing ones keep whatever they were created with.
+  # Turning it off changes nothing for those; new Services would then be handed
+  # to the controller by their aws-load-balancer-type: external annotation
+  # instead. See components/traefik/values-aws.yaml: never set the class by hand.
+  enableServiceMutatorWebhook: true
+
+  # NOT the usual sku placement, as kmtemplate decided: a
+  # system-cluster-critical controller on the general pool sits on nodes
+  # cluster-autoscaler drains and replaces, and losing both replicas stops
+  # load balancer reconciliation. Tolerating CriticalAddonsOnly lets it sit
+  # with CoreDNS on the system pool. A toleration only permits, it does not
+  # attract: pinning would need a label on the system pool, which the cluster
+  # build does not set. operator Exists, so a change to the taint's value
+  # cannot silently stop it matching. The chart's default pod anti-affinity
+  # (one replica per node, preferred) is kept, as before.
+  tolerations:
+    - key: CriticalAddonsOnly
+      operator: Exists
+      effect: NoSchedule
+
+  # No cert-manager (decided: none anywhere in the stack).
+  #
+  # The kustomize install shipped the webhook certificate as a plain Secret
+  # (aws-load-balancer-tls), generated once when kmcore was built: the same
+  # key on every cluster. Without cert-manager this chart always renders that
+  # Secret itself, with a key from values or a new one on every render
+  # (genCA), and the render refuses a Secret with data. So:
+  #   - templates/_webhook-certs.tpl overrides the chart's certificate helper:
+  #     the webhooks' caBundle is global.gom.aws.webhookCaBundle, and no key
+  #     is generated;
+  #   - render-drop.yaml drops the chart's Secret from the render;
+  #   - webhook-cert-externalsecret.yaml makes the Secret of the same name
+  #     from the store (webhookCert above), before the Deployment (sync wave
+  #     -1), so the Deployment's volume is unchanged.
+  # keepTLSSecret and webhookTLS are not used. The caBundle is a rendered
+  # value nothing rewrites on the cluster, so the Application needs no
+  # ignoreDifferences.
+  enableCertManager: false

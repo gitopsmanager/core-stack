@@ -1,0 +1,39 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Azure: Azure DNS through workload identity. The same flags the kustomize
+# install set; see kmtemplate/kubernetes-sigs/external-dns/overlays.
+#
+# The zone type picks the provider:
+#   private (the default): azure-private-dns, plus a domain filter on the
+#     zone. Traefik's load balancer is internal, so its 10.x address belongs
+#     in the private zone; the public zone of the same name is left to Let's
+#     Encrypt's DNS-01 records.
+#   public (legacy zones, which V67 marked public): azure, with NO domain
+#     filter, as before.
+# The chart's domainFilters is not tpl'd, so the domain filter cannot follow
+# global.gom here: the workflow sets external-dns.domainFilters[0] for a
+# private zone. A render outside the workflow has to set it the same way.
+external-dns:
+  provider:
+    name: '{{ if eq .Values.global.gom.azure.dnsZoneType "public" }}azure{{ else }}azure-private-dns{{ end }}'
+  extraArgs:
+    azure-resource-group: "{{ .Values.global.gom.azure.dnsZoneResourceGroup }}"
+
+  # Workload identity: the webhook injects the federated token into pods
+  # with this label. The client ID is on the service account.
+  podLabels:
+    azure.workload.identity/use: "true"
+
+  # The provider reads /etc/kubernetes/azure.json. Before, a Secret
+  # (external-dns-azure) held it; nothing in it is secret, so it is a
+  # ConfigMap now (templates/azure-config.yaml). The old Secret is left in
+  # place, unused, until it is removed by hand.
+  extraVolumes:
+    - name: azure-config
+      configMap:
+        name: external-dns-azure
+  extraVolumeMounts:
+    - name: azure-config
+      mountPath: /etc/kubernetes/azure.json
+      subPath: azure.json
+      readOnly: true

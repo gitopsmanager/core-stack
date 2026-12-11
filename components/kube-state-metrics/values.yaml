@@ -1,0 +1,75 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Vendor defaults for kube-state-metrics, the first layer above the upstream
+# chart's own.
+#
+# Layering, last wins (see render-component):
+#   upstream chart defaults
+#   -> this file
+#   -> the client's values.<environment>.yaml and values.<cluster>.yaml (in
+#      this folder of their core-stack repo; never shipped or overwritten)
+#   -> global.gom.* set by the workflow from its inputs
+#
+# Nothing differs between the clouds, so there is no values-<cloud>.yaml.
+#
+# Reproduces what kmcore/kubernetes/kube-state-metrics installed: release
+# kube-state-metrics in kube-system, the same Deployment selector, and a
+# headless Service on 8080 under the same name.
+
+# Set by the workflow on every render. Nothing here reads cluster or zone; the
+# cloud is checked so a bad call stops at the render like the others.
+global:
+  gom:
+    cloud: ""        # aws | azure
+    cluster: ""      # cluster name, as in the env map
+
+kube-state-metrics:
+  # No prometheus.io/scrape annotation on the Service: the kustomize install
+  # had none, and nothing here scrapes by it.
+  prometheusScrape: false
+
+  # Names as before: Deployment, Service, service account, ClusterRole and
+  # ClusterRoleBinding all kube-state-metrics.
+  fullnameOverride: kube-state-metrics
+
+  # The kustomize install's selector, which is immutable: name only, no
+  # instance label. Without this the chart adds app.kubernetes.io/instance and
+  # the existing Deployment cannot be updated.
+  selectorOverride:
+    app.kubernetes.io/name: kube-state-metrics
+
+  # The collectors are the chart's defaults, passed as --resources. The
+  # kustomize install passed no --resources, so kube-state-metrics used its own
+  # default set; the chart's list is meant to be that set (not verified). The
+  # chart's ClusterRole grants just those; kmcore's also listed a few resources
+  # no default collector reads (serviceaccounts, RBAC objects, ingressclasses,
+  # admission policies).
+
+  service:
+    port: 8080
+    # Headless, as before. clusterIP is immutable on an existing Service.
+    clusterIP: None
+
+  # The telemetry port (8081) on the Service too, as before. The chart names
+  # the ports http and metrics; the kustomize install named them http-metrics
+  # and telemetry. Port names on a Service can change in place.
+  selfMonitor:
+    enabled: true
+
+  # Placement, as every core component does it: only on nodes labelled
+  # sku=<sku>, tolerating that sku's taint. Change both together.
+  nodeSelector:
+    kubernetes.io/os: linux
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: sku
+                operator: In
+                values: [general]
+  tolerations:
+    - key: sku
+      operator: Equal
+      value: general
+      effect: NoSchedule

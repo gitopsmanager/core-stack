@@ -1,0 +1,22 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+Renders nothing. Stops the render, before anything is committed, on a cloud
+this component is not for (it reads Azure's scheduled events), or a release or
+namespace that would rename the DaemonSet: its selector carries the release
+name.
+*/ -}}
+{{- $g := .Values.global.gom -}}
+{{- if ne $g.cloud "azure" -}}
+{{- fail (printf "aks-node-termination-handler is for AKS only: global.gom.cloud must be azure, got %q" $g.cloud) -}}
+{{- end -}}
+{{- $_ := required "global.gom.cluster is required" $g.cluster -}}
+{{- if ne .Release.Name "aks-node-termination-handler" -}}
+{{- fail (printf "the release must be aks-node-termination-handler (the DaemonSet's selector instance label), got %q" .Release.Name) -}}
+{{- end -}}
+{{- if ne .Release.Namespace "kube-system" -}}
+{{- fail (printf "aks-node-termination-handler installs in kube-system, as before; got %q" .Release.Namespace) -}}
+{{- end -}}
+{{- if hasPrefix "http" (toString .Values.webhook.remoteKey) -}}
+{{- fail "webhook.remoteKey is the Key Vault secret's NAME, not the URL: the URL must not be committed" -}}
+{{- end -}}

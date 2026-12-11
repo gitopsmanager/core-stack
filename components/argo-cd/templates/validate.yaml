@@ -1,0 +1,43 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+Renders nothing. Stops the render, before anything is committed, when a value
+Argo CD cannot work without is missing or would be wrong: Argo CD installs
+everything else, so a broken render here breaks the cluster's deployments.
+*/ -}}
+{{- $g := .Values.global.gom -}}
+{{- if not (has $g.cloud (list "aws" "azure" "gcp")) -}}
+{{- fail (printf "global.gom.cloud must be aws, azure or gcp, got %q" $g.cloud) -}}
+{{- end -}}
+{{- $_ := required "global.gom.cluster is required" $g.cluster -}}
+{{- $_ := required "global.gom.dnsZone is required" $g.dnsZone -}}
+{{- if .Values.zoneCert.enabled -}}
+{{- $_ := required "global.gom.zonePrefix is required" $g.zonePrefix -}}
+{{- end -}}
+{{- $url := required "global.gom.cdRepoUrl is required: the CD repo, as Applications name it" $g.cdRepoUrl -}}
+{{- if not (hasPrefix "https://" $url) -}}
+{{- fail (printf "global.gom.cdRepoUrl must be an https URL (GitHub App credentials only work over https), got %q" $url) -}}
+{{- end -}}
+{{- if ne .Release.Namespace "argocd" -}}
+{{- fail (printf "install into namespace argocd, not %q: the routes, the redirect middleware and every Application assume it" .Release.Namespace) -}}
+{{- end -}}
+{{- if not (has .Values.repoSecret.secretType (list "repository" "repo-creds")) -}}
+{{- fail (printf "repoSecret.secretType must be repository or repo-creds, got %q" .Values.repoSecret.secretType) -}}
+{{- end -}}
+{{- /* A plain Secret here would put a password or key in git. */ -}}
+{{- if index .Values "argo-cd" "configs" "secret" "createSecret" -}}
+{{- fail "argo-cd.configs.secret.createSecret must stay false: argocd-secret is made by Argo CD and the ExternalSecret, never in the render" -}}
+{{- end -}}
+{{- /* Every local user needs an account in argocd-cm, or its password is never used. */ -}}
+{{- $cm := index .Values "argo-cd" "configs" "cm" -}}
+{{- range .Values.localUsers -}}
+{{- if not .name -}}
+{{- fail "every localUsers entry needs a name" -}}
+{{- end -}}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9-]*$" .name) -}}
+{{- fail (printf "localUsers name %q: lower-case letters, digits and dashes only (Argo CD account names, and the store key argocd-<name>-password)" .name) -}}
+{{- end -}}
+{{- if not (hasKey $cm (printf "accounts.%s" .name)) -}}
+{{- fail (printf "localUsers %q has no account: set argo-cd.configs.cm.\"accounts.%s\" (e.g. \"apiKey, login\")" .name .name) -}}
+{{- end -}}
+{{- end -}}

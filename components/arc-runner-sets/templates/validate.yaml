@@ -1,0 +1,72 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+Renders nothing. Stops the render, before anything is committed, when a scale
+set would register in the wrong place or silently lose a setting:
+  - the namespace must be arc-<org>: the cloud identities are bound there;
+  - each set's GitHub URL and secret must be the organisation's;
+  - minRunners and maxRunners must be numbers. A string (any --set-string,
+    including the workflow's) is dropped by the upstream chart without a
+    word, which means no warm runner and no ceiling;
+  - enabled must be a boolean, or Helm ignores it and installs the set anyway;
+  - the organisation's release (shared.enabled) installs no set, and an
+    instance release exactly one, the one instance.* records.
+*/ -}}
+{{- $g := .Values.global.gom -}}
+{{- if not (has $g.cloud (list "aws" "azure" "gcp")) -}}
+{{- fail (printf "global.gom.cloud must be aws, azure or gcp, got %q" $g.cloud) -}}
+{{- end -}}
+{{- $_ := required "global.gom.cluster is required" $g.cluster -}}
+{{- $org := required "global.gom.githubOrg is required" $g.githubOrg -}}
+{{- if and .Values.shared.enabled .Values.zoneCa.enabled -}}
+{{- $_ := required "global.gom.zonePrefix is required: it names the zone CA's secret" $g.zonePrefix -}}
+{{- end -}}
+{{- if ne .Release.Namespace (printf "arc-%s" $org) -}}
+{{- fail (printf "the runner sets for %q go in namespace arc-%s, where the agent put them and the cloud identities are bound; got %q" $org $org .Release.Namespace) -}}
+{{- end -}}
+{{- $url := printf "https://github.com/%s" $org -}}
+{{- $secret := include "gom-arc.githubAppSecretName" . -}}
+{{- $count := 0 -}}
+{{- range $set := list "build" "deploy" -}}
+{{- $v := index $.Values $set -}}
+{{- if not (kindIs "bool" $v.enabled) -}}
+{{- fail (printf "%s.enabled must be true or false in a values file, got %v (%s)" $set $v.enabled (kindOf $v.enabled)) -}}
+{{- end -}}
+{{- if $v.enabled -}}
+{{- $count = add1 $count -}}
+{{- $_ := required (printf "%s.runnerScaleSetName is required" $set) $v.runnerScaleSetName -}}
+{{- if ne (trimSuffix "/" $v.githubConfigUrl) $url -}}
+{{- fail (printf "%s.githubConfigUrl must be %s for organisation %q, got %q" $set $url $org $v.githubConfigUrl) -}}
+{{- end -}}
+{{- if and $.Values.githubAppSecret.enabled (ne (toString $v.githubConfigSecret) $secret) -}}
+{{- fail (printf "%s.githubConfigSecret must be %s, the secret the ExternalSecret writes; got %v" $set $secret $v.githubConfigSecret) -}}
+{{- end -}}
+{{- range $k := list "minRunners" "maxRunners" -}}
+{{- $n := index $v $k -}}
+{{- if not (or (kindIs "int64" $n) (kindIs "float64" $n) (kindIs "int" $n)) -}}
+{{- fail (printf "%s.%s must be a number, set in a values file; got %v (%s). The upstream chart drops anything else" $set $k $n (kindOf $n)) -}}
+{{- end -}}
+{{- end -}}
+{{- if ne (toString $v.template.spec.serviceAccountName) $.Values.runnerServiceAccount.name -}}
+{{- fail (printf "%s.template.spec.serviceAccountName must be %s, the account the cloud identity is bound to" $set $.Values.runnerServiceAccount.name) -}}
+{{- end -}}
+{{- if and (eq $g.cloud "azure") (eq $set "build") -}}
+{{- $_ := required "global.gom.azure.arcPushClientId is required on Azure while the build set is on: the <cluster>-arc-push identity's client ID" $g.azure.arcPushClientId -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and .Values.shared.enabled (gt $count 0) -}}
+{{- fail "the organisation's release (shared.enabled) installs no scale set: each build or deploy set is its own instance release" -}}
+{{- end -}}
+{{- if and (not .Values.shared.enabled) (ne $count 1) -}}
+{{- fail (printf "an instance release turns on exactly one of build.enabled / deploy.enabled; got %d" $count) -}}
+{{- end -}}
+{{- if not .Values.shared.enabled -}}
+{{- $set := ternary "build" "deploy" .Values.build.enabled -}}
+{{- if ne .Values.instance.kind $set -}}
+{{- fail (printf "instance.kind is %q but the %s set is the one on" .Values.instance.kind $set) -}}
+{{- end -}}
+{{- if ne .Values.instance.name (index .Values $set).runnerScaleSetName -}}
+{{- fail (printf "instance.name %q is not the scale set's name %q" .Values.instance.name (index .Values $set).runnerScaleSetName) -}}
+{{- end -}}
+{{- end -}}

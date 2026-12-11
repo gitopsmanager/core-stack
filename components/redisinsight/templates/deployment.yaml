@@ -1,0 +1,63 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# RedisInsight, as kmtemplate/bitnami/redis/overlays/redisinsight.yaml ran it.
+# Connections and settings live on an emptyDir and are lost when the pod is
+# rescheduled, as before.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redisinsight
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gom-redisinsight.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  selector:
+    matchLabels:
+      {{- include "gom-redisinsight.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "gom-redisinsight.labels" . | nindent 8 }}
+    spec:
+      # Placement, as every core component does it: only on nodes labelled
+      # sku=<sku>, tolerating that sku's taint.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: sku
+                    operator: In
+                    values:
+                      - {{ .Values.sku | quote }}
+      tolerations:
+        - key: sku
+          operator: Equal
+          value: {{ .Values.sku | quote }}
+          effect: NoSchedule
+      containers:
+        - name: redisinsight
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- range $k, $v := .Values.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+            {{- if .Values.ui.enabled }}
+            - name: RITRUSTEDORIGINS
+              value: https://{{ include "gom-redisinsight.uiHost" . }}
+            {{- end }}
+          ports:
+            - containerPort: 5540
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: db
+              mountPath: /db
+      volumes:
+        - name: db
+          emptyDir: {}

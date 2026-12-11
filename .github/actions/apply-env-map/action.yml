@@ -1,0 +1,23 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+name: Apply env-map
+description: >
+  Write the env-map ConfigMap into every arc-* namespace (except arc-system)
+  of the cluster kubectl points at, as the agent's UpdateEnvMapGithubARC did:
+  ConfigMap env-map, key ENV_MAP, the map as indented JSON. The deploy runner
+  pods read it as $ENV_MAP (arc-runner-sets values, k8s-load-env). Applied
+  server-side, never deleted. Run cloud-login and kube-context first.
+
+inputs:
+  env_map:
+    description: The env map, as JSON (the GUI's EnvMapHelper.GetEnvMapJson).
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Apply env-map
+      shell: bash
+      env:
+        ENV_MAP_JSON: ${{ inputs.env_map }}
+      run: python3 "${{ github.action_path }}/apply.py"

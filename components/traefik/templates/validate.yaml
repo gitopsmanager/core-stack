@@ -1,0 +1,22 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+Renders nothing. Stops the render, before anything is committed, when a value
+the cloud needs is missing: an internal load balancer with an empty subnet list
+or address is worse than no render at all.
+*/ -}}
+{{- $g := .Values.global.gom -}}
+{{- if not (has $g.cloud (list "aws" "azure" "gcp")) -}}
+{{- fail (printf "global.gom.cloud must be aws, azure or gcp, got %q" $g.cloud) -}}
+{{- end -}}
+{{- $_ := required "global.gom.cluster is required" $g.cluster -}}
+{{- $_ := required "global.gom.dnsZone is required" $g.dnsZone -}}
+{{- $_ := required "global.gom.zonePrefix is required" $g.zonePrefix -}}
+{{- if eq $g.cloud "aws" -}}
+{{- $_ := required "global.gom.aws.nlbSubnets is required on AWS: the cluster's subnets, one per availability zone" $g.aws.nlbSubnets -}}
+{{- end -}}
+{{- if eq $g.cloud "azure" -}}
+{{- $_ := required "global.gom.azure.loadBalancerIP is required on Azure: the internal load balancer's address" $g.azure.loadBalancerIP -}}
+{{- end -}}
+{{- /* Google Cloud: nothing required; the address is optional (an internal one
+is assigned when global.gom.gcp.loadBalancerIP is empty). */ -}}

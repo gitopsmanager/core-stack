@@ -1,0 +1,78 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- if .Values.ingress.enabled }}
+{{- /*
+kmtemplate's all-ingress.yaml: for each app an Ingress on web that redirects
+to https, and an IngressRoute on websecure with Traefik's default certificate
+(tls: {}), to the ECK service over its self-signed TLS (no-verify-tls). Each
+pair twice: per cluster and, with ingress.zoneHosts, per zone.
+*/}}
+{{- $es := .Values.names.elasticsearch }}
+{{- $kb := .Values.names.kibana }}
+{{- $apps := list
+      (dict "name" "elasticsearch" "service" (printf "%s-es-http" $es) "port" 9200)
+      (dict "name" "apm-server" "service" (printf "%s-apm-http" .Values.names.apmServer) "port" 8200)
+      (dict "name" "kibana-web-ui" "service" (printf "%s-kb-http" $kb) "port" 5601)
+      (dict "name" "http-server" "service" "logstash" "port" 8080) }}
+{{- $scopes := list false }}
+{{- if .Values.ingress.zoneHosts }}{{ $scopes = append $scopes true }}{{ end }}
+{{- range $zone := $scopes }}
+{{- range $app := $apps }}
+{{- $name := ternary (printf "%s-zone" $app.name) $app.name $zone }}
+{{- $host := include "gom-eck.host" (list $ $app.name $zone) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    kubernetes.io/ingress.class: traefik
+    traefik.ingress.kubernetes.io/router.entrypoints: web
+    traefik.ingress.kubernetes.io/router.middlewares: kube-system-redirect-to-https@kubernetescrd
+spec:
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $app.service }}
+                port:
+                  number: {{ $app.port }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    kubernetes.io/ingress.class: traefik-internal
+    traefik.ingress.kubernetes.io/logs: "true"
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - kind: Rule
+      match: Host(`{{ $host }}`)
+      priority: 10
+      services:
+        - kind: Service
+          name: {{ $app.service }}
+          port: {{ $app.port }}
+          serversTransport: no-verify-tls
+  tls: {}
+{{- end }}
+{{- end }}
+---
+# The ECK services serve their own self-signed certificates.
+apiVersion: traefik.io/v1alpha1
+kind: ServersTransport
+metadata:
+  name: no-verify-tls
+  namespace: {{ .Release.Namespace }}
+spec:
+  insecureSkipVerify: true
+{{- end }}

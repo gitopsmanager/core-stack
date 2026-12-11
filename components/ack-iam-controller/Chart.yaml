@@ -1,0 +1,24 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v2
+name: ack-iam-controller
+description: >
+  GitOps Manager core stack, EKS only: the ACK iam-controller, the workload
+  role operator. Makes the cluster's workload roles from the Role resources
+  the GUI writes (files under
+  <cluster>/namespaces/*/identities/ in the CD repo), in the nodepools
+  namespace and nowhere else. Its own role may make only
+  EKSManager-app-<cluster>-* roles, each born under EKSManagerAppBoundary. A
+  wrapper around the upstream chart that narrows it to IAM roles in that one
+  namespace.
+type: application
+version: 0.1.0
+appVersion: "1.11.0"
+dependencies:
+  # Pinned exactly: the newest release at least two weeks old when pinned
+  # (1.11.0, 23 Oct 2026; 1.11.1-1.11.3 were 6-17 days old on 9 Nov 2026).
+  # New with workload identities from the CD repo. Renovate proposes bumps.
+  - name: iam-chart
+    alias: ack
+    version: 1.11.0
+    repository: oci://public.ecr.aws/aws-controllers-k8s

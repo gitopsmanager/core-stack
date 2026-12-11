@@ -1,0 +1,149 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# The addresses a cluster serves, written to the run's summary as one table:
+# what it is, the link, how to sign in. Called last by install-core-stack, so
+# the table is at the foot of the run's page, under the components' own
+# summaries.
+#
+# Read from the cluster (tools/addresses.py): Traefik's routes and Ingresses as
+# they are when this runs. A component that was skipped is not listed, and an
+# app of your own is. No password is written; where one is needed the summary
+# gives the command that fetches it.
+#
+# It never fails the run: a cluster that cannot be reached is said so in the
+# summary.
+name: addresses
+
+on:
+  workflow_call:
+    inputs:
+      runs_on:
+        type: string
+        required: true
+      core_stack_ref:
+        description: Tag or commit of this repo. Pin it.
+        type: string
+        required: true
+      core_stack_repo:
+        description: owner/name of this repo.
+        type: string
+        required: true
+      cloud:
+        description: aws | azure | gcp
+        type: string
+        required: true
+      cluster:
+        type: string
+        required: true
+      # AWS
+      aws_region:
+        type: string
+        required: false
+        default: ""
+      aws_auth:
+        type: string
+        required: false
+        default: ambient
+      aws_role_arn:
+        type: string
+        required: false
+        default: ""
+      # Azure
+      azure_auth:
+        type: string
+        required: false
+        default: identity
+      azure_client_id:
+        type: string
+        required: false
+        default: ""
+      azure_tenant_id:
+        type: string
+        required: false
+        default: ""
+      azure_subscription_id:
+        type: string
+        required: false
+        default: ""
+      azure_resource_group:
+        type: string
+        required: false
+        default: ""
+      gcp_auth:
+        description: "Google Cloud. ambient: the runner's own service account (GitOps Manager's runners). oidc: Workload Identity Federation from GitHub (gcp_workload_identity_provider, gcp_service_account)."
+        type: string
+        required: false
+        default: ambient
+      gcp_project:
+        description: Google Cloud. The cluster's project.
+        type: string
+        required: false
+        default: ""
+      gcp_location:
+        description: Google Cloud. The cluster's location (region or zone).
+        type: string
+        required: false
+        default: ""
+      gcp_workload_identity_provider:
+        description: Google Cloud. With gcp_auth=oidc, the Workload Identity provider (projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>).
+        type: string
+        required: false
+        default: ""
+      gcp_service_account:
+        description: Google Cloud. With gcp_auth=oidc, the service account to act as.
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write   # only used with aws_auth/azure_auth/gcp_auth = oidc
+
+jobs:
+  addresses:
+    name: Addresses
+    runs-on: ${{ inputs.runs_on }}
+    timeout-minutes: 10
+    # A failed sign-in to the cloud is this job's alone, not the install's.
+    continue-on-error: true
+    steps:
+      - name: Check out core-stack
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.core_stack_repo }}
+          ref: ${{ inputs.core_stack_ref }}
+          path: core-stack
+          persist-credentials: false
+
+      - name: Cloud login
+        uses: ./core-stack/.github/actions/cloud-login
+        with:
+          cloud: ${{ inputs.cloud }}
+          aws_region: ${{ inputs.aws_region }}
+          aws_auth: ${{ inputs.aws_auth }}
+          aws_role_arn: ${{ inputs.aws_role_arn }}
+          azure_auth: ${{ inputs.azure_auth }}
+          azure_client_id: ${{ inputs.azure_client_id }}
+          azure_tenant_id: ${{ inputs.azure_tenant_id }}
+          azure_subscription_id: ${{ inputs.azure_subscription_id }}
+          gcp_auth: ${{ inputs.gcp_auth }}
+          gcp_project: ${{ inputs.gcp_project }}
+          gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+          gcp_service_account: ${{ inputs.gcp_service_account }}
+
+      - name: Kube context
+        uses: ./core-stack/.github/actions/kube-context
+        with:
+          cloud: ${{ inputs.cloud }}
+          cluster: ${{ inputs.cluster }}
+          aws_region: ${{ inputs.aws_region }}
+          azure_resource_group: ${{ inputs.azure_resource_group }}
+          gcp_project: ${{ inputs.gcp_project }}
+          gcp_location: ${{ inputs.gcp_location }}
+
+      - name: Write the addresses to the summary
+        shell: bash
+        env:
+          CLUSTER: ${{ inputs.cluster }}
+        run: |
+          python3 core-stack/tools/addresses.py --cluster "$CLUSTER" | tee -a "$GITHUB_STEP_SUMMARY"

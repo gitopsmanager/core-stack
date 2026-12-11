@@ -1,0 +1,6 @@
+dependencies:
+- name: aks-node-termination-handler
+  repository: https://maksim-paskal.github.io/aks-node-termination-handler/
+  version: 1.2.0
+digest: sha256:69e3f6e7c2e6a2f464cbffeec601230def955ece014f0c7e4d52978a7718559d
+generated: "2026-10-28T21:17:30.9164816+01:00"

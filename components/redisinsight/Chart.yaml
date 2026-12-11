@@ -1,0 +1,14 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v2
+name: redisinsight
+description: >
+  GitOps Manager core stack: RedisInsight, the Redis GUI (not a Redis server).
+  There is no official chart, so the Deployment, Service and routes the
+  kustomize install created are this chart's own templates.
+type: application
+# The wrapper's own version. Bumped when anything in this folder changes.
+version: 0.1.0
+# The RedisInsight version the image tag below ships: the 2026Q3 release's
+# (kmcore: redislabs_redisinsight 3.8).
+appVersion: "3.8"

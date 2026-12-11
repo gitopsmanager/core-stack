@@ -1,0 +1,21 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v2
+name: kube-state-metrics
+description: >
+  GitOps Manager core stack: kube-state-metrics, the cluster object metrics.
+  A wrapper around the upstream chart that sets the vendor defaults.
+type: application
+# The wrapper's own version. Bumped when anything in this folder changes,
+# including the dependency below.
+version: 0.1.0
+# The kube-state-metrics version the pinned upstream chart ships: the 2026Q3
+# release's.
+appVersion: "2.20.0"
+dependencies:
+  # Pinned exactly. Seven charts (8.4.0 to 8.7.1) ship v2.20.0, the 2026Q3
+  # release's (kmcore); 8.6.0 is the newest that was at least two weeks old
+  # when pinned. Renovate proposes bumps; nothing floats.
+  - name: kube-state-metrics
+    version: 8.6.0
+    repository: https://prometheus-community.github.io/helm-charts

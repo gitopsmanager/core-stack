@@ -1,0 +1,156 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Vendor defaults for Traefik, the first layer above the upstream chart's own.
+#
+# Layering, last wins (see render-component):
+#   upstream chart defaults
+#   -> this file
+#   -> values-<cloud>.yaml (in this folder)
+#   -> the client's values.<environment>.yaml and values.<cluster>.yaml (in
+#      this folder of their core-stack repo; never shipped or overwritten)
+#   -> global.gom.* set by the workflow from its inputs
+#
+# Reproduces what kmtemplate/containous/traefik installed, so a cluster moved
+# to this chart keeps its entrypoints, ingress classes and certificate. The
+# RabbitMQ entrypoints (5672, 5671, 15672) are NOT carried over: RabbitMQ is
+# being retired.
+
+# Set by the workflow on every render. Kept under global so the upstream
+# chart's tpl'd annotations can read them too.
+global:
+  gom:
+    cloud: ""        # aws | azure
+    cluster: ""      # cluster name, as in the env map
+    dnsZone: ""      # the zone's subdomain, e.g. use-dev.example.com
+    zonePrefix: ""   # the zone's prefix, e.g. use-dev
+    aws:
+      # One subnet per availability zone, comma-separated: the cluster's own.
+      # Required on AWS; the workflow refuses to render without it.
+      nlbSubnets: ""
+      # Defaults to <cluster>-nlb-sg, matched on its Name tag.
+      nlbSecurityGroup: ""
+    azure:
+      # The internal load balancer's fixed address (the subnet's .100).
+      # Required on Azure.
+      loadBalancerIP: ""
+
+# The zone's wildcard certificate, synced from the cloud secret store by the
+# External Secrets Operator into the secret Traefik serves by default.
+zoneCert:
+  enabled: true
+  # Same name as before, so ingresses that name it keep working.
+  secretName: dns-zone-certs
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: cloud-secret-store
+  # Empty means the default for the cloud:
+  #   aws:   /EKSManagerZones/<zonePrefix>-dns-zone-certs  (Secrets Manager)
+  #   azure: <zonePrefix>-dns-zone-certs                    (Key Vault)
+  # Both hold JSON with raw PEM under tls.crt, tls.key and ca.crt.
+  remoteKey: ""
+
+# The Traefik dashboard, on websecure behind the zone certificate.
+dashboard:
+  enabled: true
+  # Empty means <cluster>-<namespace>-traefik-web-ui.<dnsZone>, the host the
+  # kustomize install used.
+  host: ""
+
+# The http -> https redirect middleware the kustomize install created. Kept:
+# client ingresses reference it as kube-system-redirect-to-https@kubernetescrd.
+redirectToHttps:
+  enabled: true
+
+traefik:
+  # A DaemonSet, as the kustomize install ran it: one Traefik per node of the
+  # sku below. Release "traefik" in kube-system gives instance label
+  # traefik-kube-system, the label the kustomize install's selectors use.
+  deployment:
+    kind: DaemonSet
+
+  # Placement, as every core component does it: only on nodes labelled
+  # sku=<sku>, tolerating that sku's taint. Change both together.
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: sku
+                operator: In
+                values: [general]
+  tolerations:
+    - key: sku
+      operator: Equal
+      value: general
+      effect: NoSchedule
+
+  ingressClass:
+    enabled: true
+    isDefaultClass: true
+    name: traefik
+
+  providers:
+    kubernetesCRD:
+      enabled: true
+      # IngressRoutes are picked up only with this class annotation, as before.
+      ingressClass: traefik-internal
+    kubernetesIngress:
+      enabled: true
+      publishedService:
+        enabled: true
+
+  # The dashboard is served through the route above, not the insecure API port.
+  api:
+    dashboard: true
+
+  log:
+    level: INFO
+
+  ports:
+    web:
+      exposedPort: 80
+    websecure:
+      exposedPort: 443
+    # TCP entrypoints, by the names client IngressRouteTCPs already use.
+    postgresql:
+      port: 5432
+      expose:
+        default: true
+      exposedPort: 5432
+      protocol: TCP
+    redis:
+      port: 6379
+      expose:
+        default: true
+      exposedPort: 6379
+      protocol: TCP
+    neo4j:
+      port: 7687
+      expose:
+        default: true
+      exposedPort: 7687
+      protocol: TCP
+    sentinel:
+      port: 26379
+      expose:
+        default: true
+      exposedPort: 26379
+      protocol: TCP
+    # An entrypoint before, but never on the Service; kept that way.
+    mysql:
+      port: 3306
+      expose:
+        default: false
+      exposedPort: 3306
+      protocol: TCP
+
+  # The zone certificate is the default for every TLS router.
+  tlsStore:
+    default:
+      defaultCertificate:
+        secretName: dns-zone-certs
+
+  service:
+    spec:
+      type: LoadBalancer

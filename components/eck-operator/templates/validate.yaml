@@ -1,0 +1,22 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+Renders nothing. Stops the render, before anything is committed, when a value
+the component can't work without is missing or would break a cluster the agent
+installed.
+*/ -}}
+{{- $g := .Values.global.gom -}}
+{{- if not (has $g.cloud (list "aws" "azure" "gcp")) -}}
+{{- fail (printf "global.gom.cloud must be aws, azure or gcp, got %q: it picks the default-retain StorageClass" $g.cloud) -}}
+{{- end -}}
+{{- $_ := required "global.gom.cluster is required" $g.cluster -}}
+{{- if ne .Release.Namespace "elastic-system" -}}
+{{- fail (printf "the ECK operator installs into elastic-system, got %q: the all-in-one names and the webhook service are tied to it" .Release.Namespace) -}}
+{{- end -}}
+{{- if not .Values.global.manifestGen -}}
+{{- fail "global.manifestGen must stay true: without it the operator's StatefulSet selector changes, and a selector is immutable" -}}
+{{- end -}}
+{{- $op := index .Values "eck-operator" -}}
+{{- if ne $op.fullnameOverride "elastic-operator" -}}
+{{- fail "eck-operator.fullnameOverride must stay elastic-operator: the agent's StatefulSet, ServiceAccount and ConfigMap have that name" -}}
+{{- end -}}

@@ -1,0 +1,26 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- if .Values.dashboard.enabled }}
+# The dashboard on websecure, behind the zone certificate. Routed to
+# api@internal, so the insecure API port the kustomize install opened is not
+# needed.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: traefik-web-ui
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    # Only routes with this class are picked up (providers.kubernetesCRD).
+    kubernetes.io/ingress.class: traefik-internal
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - kind: Rule
+      match: Host(`{{ include "gom-traefik.dashboardHost" . }}`)
+      services:
+        - kind: TraefikService
+          name: api@internal
+  tls:
+    secretName: {{ .Values.zoneCert.secretName }}
+{{- end }}

@@ -1,0 +1,22 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v2
+name: eck-operator
+description: >
+  GitOps Manager core stack: the Elastic Cloud on Kubernetes (ECK) operator
+  and its CRDs. A wrapper around Elastic's eck-operator chart that adds the
+  default-retain StorageClass the Elasticsearch volumes ask for, and sets the
+  vendor defaults. The Elastic stack itself is the eck-stack component.
+type: application
+# The wrapper's own version. Bumped when anything in this folder changes,
+# including the dependency below.
+version: 0.1.0
+# The ECK version the pinned upstream chart ships: the 2026Q3 release's.
+appVersion: "3.5.0"
+dependencies:
+  # Pinned exactly, to the operator the 2026Q3 release ships (kmcore:
+  # elastic_cloud-on-k8s_operator 3.5.0). Renovate proposes bumps; nothing
+  # floats. An operator bump also moves the CRDs, which rollback cannot undo.
+  - name: eck-operator
+    version: 3.5.0
+    repository: https://helm.elastic.co

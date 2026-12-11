@@ -1,0 +1,111 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Vendor defaults for ExternalDNS, the first layer above the upstream chart's own.
+#
+# Layering, last wins (see render-component):
+#   upstream chart defaults
+#   -> this file
+#   -> values-<cloud>.yaml (in this folder)
+#   -> the client's values.<environment>.yaml and values.<cluster>.yaml (in
+#      this folder of their core-stack repo; never shipped or overwritten)
+#   -> global.gom.* set by the workflow from its inputs
+#
+# Reproduces what kmtemplate/kubernetes-sigs/external-dns installed: the same
+# Deployment, service account and ClusterRole names in kube-system, the same
+# flags, and the same TXT owner, so the records it already owns stay its own.
+#
+# NOT reproducible: the Deployment selector. The kustomize install selected on
+# app: external-dns; the upstream chart selects on app.kubernetes.io/name and
+# app.kubernetes.io/instance, and has no value to change it. A selector is
+# immutable, so on a cluster the agent installed the old Deployment has to be
+# deleted before the first sync (see the README).
+
+# Set by the workflow on every render. Kept under global so the upstream
+# chart's tpl'd args and annotations can read them too.
+global:
+  gom:
+    cloud: ""        # aws | azure | gcp
+    cluster: ""      # cluster name, as in the env map. Also the TXT owner id.
+    dnsZone: ""      # the zone's subdomain, e.g. use-dev.example.com
+    aws:
+      # How the pod gets its AWS credentials.
+      #   podIdentity: an EKS Pod Identity association on kube-system/external-dns,
+      #     made when the cluster is created, against the role the client names
+      #     in hosted-zones.json (roles.external_dns). Nothing goes on the
+      #     service account, and this chart does not create the association.
+      #   irsa: the role ARN below goes on the service account. The role's
+      #     trust policy must then allow the cluster's OIDC provider.
+      identity: podIdentity
+      # roles.external_dns from hosted-zones.json. Required with irsa; with
+      # podIdentity it is not used here, only recorded.
+      externalDnsRoleArn: ""
+    azure:
+      # Written into azure.json. The same values the agent used: the
+      # account's tenant and subscription, and the zone's resource group.
+      tenantId: ""
+      subscriptionId: ""
+      dnsZoneResourceGroup: ""
+      # private (the default, and the AWS model) or public (legacy zones,
+      # marked public by V67). Picks the provider; see values-azure.yaml.
+      dnsZoneType: private
+      # The workload identity's client ID for kube-system/external-dns.
+      externalDnsClientId: ""
+    gcp:
+      # The Cloud DNS zone's project.
+      dnsProject: ""
+      # private (the default, for the internal load balancer) or public.
+      dnsZoneVisibility: private
+      # Optional: a Google service account for GKE Workload Identity. Empty:
+      # the DNS role is granted to kube-system/external-dns itself.
+      externalDnsServiceAccount: ""
+
+external-dns:
+  # Fixed names, whatever the release is called: the cloud identity is bound
+  # to the service account kube-system/external-dns, and the agent's drain
+  # finds the Deployment by this name.
+  fullnameOverride: external-dns
+  # The service account is the wrapper's (templates/serviceaccount.yaml), so
+  # its identity annotations can follow global.gom.
+  serviceAccount:
+    create: false
+    name: external-dns
+
+  # Kept as an extra pod label: anything that selected the old pods on
+  # app=external-dns still finds them.
+  podLabels:
+    app: external-dns
+
+  # Placement, as every core component does it: only on nodes labelled
+  # sku=<sku>, tolerating that sku's taint. Change both together.
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: sku
+                operator: In
+                values: [general]
+  tolerations:
+    - key: sku
+      operator: Equal
+      value: general
+      effect: NoSchedule
+
+  sources:
+    - service
+    - ingress
+  registry: txt
+  # Mandatory from v0.22.0: the flag lost its default, and without it the
+  # binary fails config validation and crash-loops on a flag error.
+  #
+  # sync, not upsert-only, because cluster names are reused: a rebuilt cluster
+  # gets a new load balancer while the old A record still resolves, and
+  # upsert-only would never remove it. Deletion is bounded by the TXT registry:
+  # only records whose ownership TXT carries this cluster's owner id go.
+  policy: sync
+  logLevel: debug
+
+  extraArgs:
+    # The cluster name, as before. Through extraArgs because the chart's own
+    # txtOwnerId is not tpl'd and so cannot read global.gom.
+    txt-owner-id: "{{ .Values.global.gom.cluster }}"

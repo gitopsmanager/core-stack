@@ -1,0 +1,13 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Google Cloud: Cloud DNS through GKE Workload Identity (the identity is on the
+# service account, templates/serviceaccount.yaml). The zone's project and
+# visibility come from global.gom.gcp: private (the default) for the internal
+# load balancer's address, as Azure's private zones; public when the zone is
+# public.
+external-dns:
+  provider:
+    name: google
+  extraArgs:
+    google-project: "{{ .Values.global.gom.gcp.dnsProject }}"
+    google-zone-visibility: "{{ .Values.global.gom.gcp.dnsZoneVisibility }}"

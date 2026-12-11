@@ -1,0 +1,23 @@
+{
+  "$comment": "Copyright (c) 2026 GitOps Manager, S.L. SPDX-License-Identifier: Apache-2.0 -- An AKS cluster's settings for install-core-stack.yml; copy to stacks/<cluster>.json.",
+  "cluster": "example-azure",
+  "cloud": "azure",
+  "environment": "dev",
+  "runs_on": "client-azure-runner",
+  "azure_client_id": "00000000-0000-0000-0000-000000000000",
+  "azure_tenant_id": "00000000-0000-0000-0000-000000000000",
+  "azure_subscription_id": "00000000-0000-0000-0000-000000000000",
+  "azure_resource_group": "rg-client-dev",
+  "dns_zone": "eun-dev.client.example.com",
+  "zone_prefix": "eun-dev",
+  "dns_zone_subscription_id": "00000000-0000-0000-0000-000000000000",
+  "dns_zone_resource_group": "rg-client-dns",
+  "external_dns_client_id": "00000000-0000-0000-0000-000000000000",
+  "cd_repo": "client/client-cd",
+  "cd_app_client_id": "Iv23liExampleClient0",
+  "key_vault_name": "kv-client-dev",
+  "eso_client_id": "00000000-0000-0000-0000-000000000000",
+  "load_balancer_ip": "10.10.0.250",
+  "github_org": "client",
+  "install_eck": false
+}

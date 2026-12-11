@@ -1,0 +1,58 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- if .Values.ui.enabled }}
+{{- $hosts := list (dict "name" "redisinsights" "host" (include "gom-redisinsight.uiHost" .)) }}
+{{- if .Values.ui.zoneHost.enabled }}
+{{- $hosts = append $hosts (dict "name" "redisinsights-zone" "host" (include "gom-redisinsight.uiZoneHost" .)) }}
+{{- end }}
+{{- range $hosts }}
+---
+# http on web, redirected to https by Traefik's kube-system middleware. Same
+# name, class annotation and host as the kustomize install, which had no tls
+# section here.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .name }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    kubernetes.io/ingress.class: traefik
+    traefik.ingress.kubernetes.io/router.entrypoints: web
+    traefik.ingress.kubernetes.io/router.middlewares: kube-system-redirect-to-https@kubernetescrd
+spec:
+  rules:
+    - host: {{ .host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: redisinsight-service
+                port:
+                  number: 80
+---
+# https on websecure. tls: {} serves Traefik's default certificate, the zone's.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ .name }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    # Only routes with this class are picked up (providers.kubernetesCRD).
+    kubernetes.io/ingress.class: traefik-internal
+    traefik.ingress.kubernetes.io/logs: "true"
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - kind: Rule
+      match: Host(`{{ .host }}`)
+      priority: 10
+      services:
+        - kind: Service
+          name: redisinsight-service
+          port: 80
+  tls: {}
+{{- end }}
+{{- end }}

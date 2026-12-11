@@ -1,0 +1,37 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+Renders nothing. Stops the render, before anything is committed, when the
+cloud is not AWS or a value the controller needs is missing. An empty VPC or
+region renders as an empty flag that applies cleanly, and the controller then
+dies at startup with an instance metadata timeout that points nowhere near
+the cause.
+*/ -}}
+{{- $g := .Values.global.gom -}}
+{{- if ne $g.cloud "aws" -}}
+{{- fail (printf "aws-load-balancer-controller is AWS only, got global.gom.cloud %q" $g.cloud) -}}
+{{- end -}}
+{{- $_ := required "global.gom.cluster is required: the EKS cluster name" $g.cluster -}}
+{{- $_ := required "global.gom.aws.region is required: the controller must not read instance metadata" $g.aws.region -}}
+{{- $_ := required "global.gom.aws.vpcId is required: the controller must not read instance metadata" $g.aws.vpcId -}}
+{{- if not (has $g.aws.identity (list "podIdentity" "irsa")) -}}
+{{- fail (printf "global.gom.aws.identity must be podIdentity or irsa, got %q" $g.aws.identity) -}}
+{{- end -}}
+{{- if eq $g.aws.identity "irsa" -}}
+{{- $_ := required "global.gom.aws.lbcRoleArn is required with identity irsa" $g.aws.lbcRoleArn -}}
+{{- end -}}
+{{- /*
+The webhook CA. Without it every webhook's caBundle is empty and the API
+server rejects every Pod, Service and Ingress the webhooks match.
+*/ -}}
+{{- $ca := required "global.gom.aws.webhookCaBundle is required on AWS: base64 of the webhook CA's PEM (clusters/<cluster>.outputs.json aws_lbc_webhook_ca_pem; the workflow's webhook_ca_bundle input)" $g.aws.webhookCaBundle -}}
+{{- if not (contains "-----BEGIN CERTIFICATE-----" (b64dec $ca)) -}}
+{{- fail "global.gom.aws.webhookCaBundle must be base64 of a PEM certificate (-----BEGIN CERTIFICATE-----)" -}}
+{{- end -}}
+{{- $lbc := index .Values "aws-load-balancer-controller" -}}
+{{- if $lbc.enableCertManager -}}
+{{- fail "aws-load-balancer-controller.enableCertManager must stay false: there is no cert-manager; the webhook certificate comes from the cloud store (webhookCert)" -}}
+{{- end -}}
+{{- if ne .Values.webhookCert.secretName "aws-load-balancer-tls" -}}
+{{- fail "webhookCert.secretName must stay aws-load-balancer-tls: the chart's Deployment mounts that Secret, and render-drop.yaml drops the chart's own copy by that name" -}}
+{{- end -}}

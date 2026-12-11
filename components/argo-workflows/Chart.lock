@@ -1,0 +1,6 @@
+dependencies:
+- name: argo-workflows
+  repository: https://argoproj.github.io/argo-helm
+  version: 2.0.6
+digest: sha256:4ea8b0a064cef672cc6967e718c326d7d918d031ac6eead428373647e6a5d15e
+generated: "2026-10-28T21:14:03.7515544+01:00"

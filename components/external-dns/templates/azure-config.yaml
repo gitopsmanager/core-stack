@@ -1,0 +1,20 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- if eq .Values.global.gom.cloud "azure" }}
+{{- $a := .Values.global.gom.azure }}
+# The Azure provider's config, read from /etc/kubernetes/azure.json. The same
+# content the agent's external-dns-azure Secret held. No credentials: workload
+# identity supplies them.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: external-dns-azure
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: external-dns
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+data:
+  azure.json: |
+    {{- dict "tenantId" $a.tenantId "subscriptionId" $a.subscriptionId "resourceGroup" $a.dnsZoneResourceGroup "useWorkloadIdentityExtension" true | toPrettyJson | nindent 4 }}
+{{- end }}

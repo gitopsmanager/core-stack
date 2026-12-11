@@ -1,0 +1,17 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# A local test cluster (k3s, examples/k3s): one node, so one master, on the
+# only node there is (its sku is general), with small disks. Two data nodes,
+# so every replica has somewhere to go and the cluster can be green.
+# Not a size to copy anywhere else.
+sku: general
+
+elasticsearch:
+  master:
+    count: 1
+    storage:
+      size: 2Gi
+  data:
+    count: 2
+    storage:
+      size: 5Gi

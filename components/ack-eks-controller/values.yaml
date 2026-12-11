@@ -1,0 +1,84 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Vendor defaults for the ACK eks-controller, the first layer above the
+# upstream chart's own.
+#
+# Layering, last wins (see render-component):
+#   upstream chart defaults
+#   -> this file
+#   -> the client's values.<environment>.yaml and values.<cluster>.yaml (in
+#      this folder of their core-stack repo; never shipped or overwritten)
+#   -> global.gom.* set by the workflow from its inputs
+#
+# The node group operator: release ack-eks-controller in ack-system, running
+# as the service account ack-eks-controller, which the cluster's Pod Identity
+# association maps to EKSManager-<cluster>-ack (eksmanager-bootstrap
+# terraform/modules/ack-identity). That role may create, change and delete node
+# groups in this one cluster, born or already tagged EKSManager=Managed, and
+# pass the cluster's node role to EKS -- nothing else.
+#
+# What it reconciles is narrowed here, and validate.yaml refuses a render that
+# widens it: Nodegroup resources, in the nodepools namespace only (the
+# nodepools component).
+
+# Set by the workflow on every render.
+global:
+  gom:
+    cloud: ""        # aws; anything else stops the render
+    cluster: ""      # cluster name, as in the env map
+    aws:
+      region: ""     # the cluster's region: the controller's AWS calls go there
+
+ack:
+  # The names the Pod Identity association expects (terraform/create-cluster
+  # 3-addons, terraform/cluster-identities/ack): ack-system/ack-eks-controller.
+  fullnameOverride: ack-eks-controller
+  serviceAccount:
+    create: true
+    name: ack-eks-controller
+
+  # Only the nodepools namespace: node groups, and the workload identity
+  # links and SSO access entries the GUI writes there (files
+  # under <cluster>/namespaces/*/identities/ and
+  # <cluster>/access/ in the CD repo). The CRDs for the rest of the EKS API
+  # (Cluster, Addon...) are installed by the chart -- they come with it -- but
+  # nothing reconciles them.
+  installScope: namespace
+  watchNamespace: nodepools
+  reconcile:
+    resources:
+      - Nodegroup
+      - PodIdentityAssociation
+      - AccessEntry
+
+  # One account: the role is in the cluster's own account, so no
+  # cross-account resource management.
+  enableCARM: false
+
+  # Removing a node group's file deletes the node group: that is how one is
+  # deleted. Deleting the namespace would do it to all of them, which the
+  # nodepools component's admission policy refuses.
+  deletionPolicy: delete
+
+  # The tags a node group gets are the ones its file gives (EKSManager=Managed
+  # and the rest, written from the live group on adoption). None of ACK's own:
+  # a tag added later is a TagResource call without EKSManager=Managed in it,
+  # which the account's EKSManagerRoleBoundary refuses.
+  resourceTags: []
+
+  featureGates:
+    # adopt-or-create on every Nodegroup (the nodepools chart): an existing
+    # group is taken over as its file describes it, a missing one is created.
+    ResourceAdoption: true
+    # spec.scalingConfig.desiredSize is the cluster-autoscaler's: the file
+    # carries min and max, and desiredSize only as the starting size, so ACK
+    # must never put it back (the nodepools chart's ignore-field-drift).
+    IgnoreFieldDrift: true
+
+  deployment:
+    # On the system pool with the other add-ons, and scheduled before ordinary
+    # work: it is what replaces node groups, so it must not wait for one.
+    tolerations:
+      - key: CriticalAddonsOnly
+        operator: Exists
+    priorityClassName: system-cluster-critical

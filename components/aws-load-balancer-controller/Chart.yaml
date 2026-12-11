@@ -1,0 +1,22 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v2
+name: aws-load-balancer-controller
+description: >
+  GitOps Manager core stack, AWS only: the AWS Load Balancer Controller, which
+  creates Traefik's internal NLB and any ALBs. A wrapper around the upstream
+  chart that adds the service account (with the cloud identity) and sets the
+  vendor defaults.
+type: application
+# The wrapper's own version. Bumped when anything in this folder changes,
+# including the dependency below.
+version: 0.1.0
+# The controller version the pinned upstream chart ships: the 2026Q3 release's.
+appVersion: "v3.5.0"
+dependencies:
+  # Pinned exactly, to the chart the 2026Q3 release ships (kmcore: chart
+  # 3.5.0, controller v3.5.0; from 3.x the chart and app versions are the
+  # same number). Renovate proposes bumps; nothing floats.
+  - name: aws-load-balancer-controller
+    version: 3.5.0
+    repository: https://aws.github.io/eks-charts

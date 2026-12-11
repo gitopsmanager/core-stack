@@ -1,0 +1,22 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+Renders nothing. Stops the render, before anything is committed, when a value
+the routes or the certificate need is missing: a route to an empty host, or a
+certificate looked up under the wrong key, is worse than no render at all.
+*/ -}}
+{{- $g := .Values.global.gom -}}
+{{- if not (has $g.cloud (list "aws" "azure" "gcp")) -}}
+{{- fail (printf "global.gom.cloud must be aws, azure or gcp, got %q" $g.cloud) -}}
+{{- end -}}
+{{- if .Values.ui.enabled -}}
+{{- $_ := required "global.gom.cluster is required: it names the UI host" $g.cluster -}}
+{{- $_ := required "global.gom.dnsZone is required: it names the UI host" $g.dnsZone -}}
+{{- end -}}
+{{- if and .Values.zoneCert.enabled (not .Values.zoneCert.remoteKey) -}}
+{{- $_ := required "global.gom.zonePrefix is required: it names the zone certificate" $g.zonePrefix -}}
+{{- end -}}
+{{- $_ := required "sku is required: it places the pod" .Values.sku -}}
+{{- if hasKey .Values.env "RITRUSTEDORIGINS" -}}
+{{- fail "env.RITRUSTEDORIGINS is set from the UI host; set ui.host instead" -}}
+{{- end -}}

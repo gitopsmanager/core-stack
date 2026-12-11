@@ -1,0 +1,255 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Vendor defaults for one GitHub organisation's runner scale sets, the first
+# layer above the upstream chart's own.
+#
+# Layering, last wins (see render-component):
+#   upstream chart defaults
+#   -> this file
+#   -> values-<cloud>.yaml (in this folder)
+#   -> the client's values.<environment>.yaml, values.<cluster>.yaml and
+#      values.<release>.yaml (arc-runner-sets-<org> for an organisation's
+#      shared release, arc-<org>-<name> for one instance; in this folder of
+#      their core-stack repo, never shipped or overwritten)
+#   -> global.gom.* and the scale sets' GitHub settings, set by the workflow
+#
+# Reproduces what kmtemplate/actions/gha-runner-scale-set installed: build
+# and deploy scale sets in namespace arc-<org>, under the names the GUI gives
+# them (now any number of each, one release per set), with the agent's pod templates, placement and resources (kmcore's
+# 2026Q3 defaults).
+#
+# What the workflow cannot set: every value it passes is a string
+# (--set-string), and the upstream chart only accepts NUMBERS for minRunners
+# and maxRunners (a string is dropped without a word, leaving 0 and
+# unlimited) and Helm only accepts a BOOLEAN for enabled. Those, the runner
+# labels, and anything inside a list (affinity, tolerations, containers) come
+# from this file or the client's values files. templates/validate.yaml stops a
+# render where they arrive as strings.
+#
+# Taking over a cluster the agent installed: the scale sets, the service
+# account and both secrets keep their names. The manager Role and RoleBinding
+# do not: the agent's two sets shared arc-runner-set-gha-rs-manager, and the
+# upstream chart names one per set, <scale set>-gha-rs-manager. Both are new
+# objects, so nothing immutable changes, but the agent's old pair (and its
+# cleanup-protection finalizers) is left behind and has to be removed by hand.
+#
+# The build scale set (BuildKit image builds) is the subscription's: its
+# values are in values-subscription.yaml, which render-component layers on
+# right after this file (before values-<cloud>.yaml) when it is there. The public copy has no such
+# file, so there it is off and only the deploy set is installed.
+
+# Which release this is (arc-runner-sets.yml, tools/arc_instances.py):
+#   the organisation's: shared.enabled true, build and deploy both off. The
+#     GitHub App secret, the zone CA, the runners' service account and (when
+#     envMap.create) the env map, which every instance in arc-<org> uses.
+#   an instance: shared.enabled false and exactly one of build / deploy on,
+#     with instance.* recorded (templates/instance.yaml) so an upgrade can
+#     render it again as it was.
+# One Argo CD Application each, so deleting one instance leaves the others and
+# the shared objects alone.
+shared:
+  enabled: true
+
+# An instance's own settings, as the GUI asked for them. Set by the workflow
+# (strings); rendered into the ConfigMap gom-arc-instance-<release>, which
+# tools/arc_instances.py reads back from the CD repo.
+instance:
+  org: ""
+  kind: ""       # build | deploy
+  name: ""       # the scale set's name (runs-on)
+  group: ""
+  labels: ""     # comma-separated runs-on labels
+  minRunners: ""
+  maxRunners: ""
+  sku: ""        # node pool sku label; empty: arc
+
+# An instance's sizes, by container name, in the client's
+# values.arc-<org>-<name>.yaml (the GUI's ARC page writes it). pre-render.py
+# puts them into <kind>.template.spec's container and volume lists, which a
+# values file cannot change one entry of. Empty: the sizes below.
+#   sizing:
+#     containers:
+#       runner:    {requests: {cpu: 750m, memory: 2000Mi}, limits: {cpu: 8000m, memory: 8000Mi}}
+#       buildkitd: {requests: {...}, limits: {...}}   # build sets only
+#     buildkitVolumeSize: 100Gi                       # build sets only
+sizing: {}
+
+# Set by the workflow on every render.
+global:
+  gom:
+    cloud: ""        # aws | azure
+    cluster: ""      # cluster name, as in the env map
+    zonePrefix: ""   # the zone's prefix, e.g. use-dev: names the zone CA's secret
+    githubOrg: ""    # the GitHub organisation the runners register with
+    azure:
+      # Client ID of the <cluster>-arc-push managed identity, for workload
+      # identity on the runners' service account. Required on Azure while the
+      # build set is on: its pods push images with it.
+      arcPushClientId: ""
+
+# The GitHub App the runners register with, synced from the cloud secret store
+# into global-arc-runner-<org>, the secret the agent created. The store holds
+# a whole Secret manifest as JSON (written by the GUI when the App is
+# installed), so each key is read from data.<key> and base64-decoded.
+githubAppSecret:
+  enabled: true
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: cloud-secret-store
+  # Empty means the agent's store key for the cloud:
+  #   aws:   /EKSManager/global-arc-global-arc-runner-<org>  (Secrets Manager)
+  #   azure: global-arc-global-arc-runner-<org>              (Key Vault)
+  remoteKey: ""
+
+# The zone's CA, which the runners trust (NODE_EXTRA_CA_CERTS): the agent
+# copied dns-zone-certs into the runner namespace too. Only ca.crt is synced,
+# the one key the runners mount. Type Opaque, as the agent's copy is: a
+# Secret's type is immutable, so kubernetes.io/tls would fail the takeover.
+zoneCa:
+  enabled: true
+  secretName: dns-zone-certs
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: cloud-secret-store
+  # Empty means the default for the cloud, the same key Traefik reads:
+  #   aws:   /EKSManagerZones/<zonePrefix>-dns-zone-certs  (Secrets Manager)
+  #   azure: <zonePrefix>-dns-zone-certs                    (Key Vault)
+  remoteKey: ""
+
+# The runners' service account, shared by both sets under the agent's name.
+# Created here rather than by the upstream chart, which would name it
+# <scale set>-gha-rs-no-permission: the cloud identity is bound to THIS name
+# (the AWS Pod Identity association for EKSManager-<cluster>-push-ecr, the
+# Azure federated credential on <cluster>-arc-push), so a rename would leave
+# the build runners unable to push.
+runnerServiceAccount:
+  name: arc-runner-set-gha-rs-no-permission
+
+# The deploy runners read ENV_MAP from the env-map ConfigMap. The agent keeps
+# that ConfigMap up to date with the client's environment map, so it is NOT
+# rendered by default: rendered here, Argo CD would put "{}" back over the
+# live map on every sync. Turn on only where nothing else writes it.
+envMap:
+  create: false
+  data: "{}"
+
+build:
+  # The subscription's build set (values-subscription.yaml). Off here.
+  enabled: false
+
+deploy:
+  # Off with false in a values file (create_deployer in the GUI).
+  enabled: true
+  runnerScaleSetName: ""
+  githubConfigUrl: ""
+  githubConfigSecret: ""
+  runnerGroup: Default
+  minRunners: 1
+  maxRunners: 5
+  scaleSetLabels: []
+  controllerServiceAccount:
+    name: arc-gha-rs-controller
+    namespace: arc-system
+
+  listenerTemplate:
+    spec:
+      # The GUI's deploy_sku: the deploy set may run on its own pool. Change
+      # the affinity and tolerations here and in template.spec together.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: sku
+                    operator: In
+                    values: [arc]
+      tolerations:
+        - key: sku
+          operator: Equal
+          value: arc
+          effect: NoSchedule
+        - key: kubernetes.azure.com/scalesetpriority
+          operator: Equal
+          value: spot
+          effect: NoSchedule
+      containers:
+        - name: listener
+          image: ghcr.io/actions/gha-runner-scale-set-controller:0.14.2
+      terminationGracePeriodSeconds: 60
+
+  # The runner alone: deploy jobs build nothing. The agent's optional
+  # core-dump debugger (deploy_enable_core_dump_debug) is not carried over.
+  template:
+    metadata:
+      labels:
+        self-hosted: "true"
+        os: linux
+        arch: x64
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: sku
+                    operator: In
+                    values: [arc]
+      tolerations:
+        - key: sku
+          operator: Equal
+          value: arc
+          effect: NoSchedule
+        - key: kubernetes.azure.com/scalesetpriority
+          operator: Equal
+          value: spot
+          effect: NoSchedule
+      serviceAccountName: arc-runner-set-gha-rs-no-permission
+      containers:
+        - name: runner
+          image: ghcr.io/actions/actions-runner:2.337.0
+          command: ["/home/runner/run.sh"]
+          env:
+            # The client's environment map, which deploy workflows read.
+            - name: ENV_MAP
+              valueFrom:
+                configMapKeyRef:
+                  name: env-map
+                  key: ENV_MAP
+            - name: NODE_EXTRA_CA_CERTS
+              value: /usr/local/share/ca-certificates/ca.crt
+            - name: RUNNER_UPDATE_CA_CERTS
+              value: "1"
+          resources:
+            requests:
+              memory: 25Mi
+              cpu: 25m
+            limits:
+              memory: 500Mi
+              cpu: 400m
+          volumeMounts:
+            - name: var-run
+              mountPath: /run
+            - name: runner
+              mountPath: /runner
+            - name: work
+              mountPath: /home/runner/_work
+            - name: custom-ca
+              mountPath: /usr/local/share/ca-certificates/
+      volumes:
+        - name: var-run
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1M
+        - name: runner
+          emptyDir: {}
+        - name: work
+          emptyDir: {}
+        - name: custom-ca
+          secret:
+            defaultMode: 420
+            secretName: dns-zone-certs
+            items:
+              - key: ca.crt
+                path: ca.crt

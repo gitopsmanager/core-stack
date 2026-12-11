@@ -1,0 +1,131 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+name: Render component
+description: >
+  Render a core stack component (a wrapper chart) with its layered values into
+  its CD repo folder (layout.py): the values and patches used, the render
+  (base/, CRDs apart in base/crds.yaml), the overlay Argo CD reads, and
+  create.json. Refuses any Secret that carries data (secrets come from
+  External Secrets); an empty Secret an operator fills is allowed. Upstream
+  objects listed in the chart's render-drop.yaml are left out.
+
+inputs:
+  chart_dir:
+    description: The component's wrapper chart, e.g. core-stack/components/traefik.
+    required: true
+  component:
+    description: Folder under components/, e.g. traefik.
+    required: true
+  client_chart_dir:
+    description: >
+      The same component folder in the client's own checkout (their main
+      branch), where their values.<x>.yaml and patches/patch.<x>.yaml are read
+      from. Empty: chart_dir has them too.
+    required: false
+    default: ""
+  release:
+    description: Helm release name, e.g. traefik.
+    required: true
+  namespace:
+    description: Namespace the component installs into.
+    required: true
+  cloud:
+    description: aws | azure | gcp. Selects values-<cloud>.yaml and patches/patch-<cloud>.yaml.
+    required: true
+  environment:
+    description: Environment, as in the env map. Selects the client's values.<environment>.yaml and patch.<environment>.yaml.
+    required: true
+  cluster:
+    description: Cluster name. Selects the client's values.<cluster>.yaml and patch.<cluster>.yaml.
+    required: true
+  pre_render:
+    description: >
+      A script to run once the values are staged and before the render (it may
+      change the staged copies under <output_dir>/values, or fail the run).
+      Empty for none.
+    required: false
+    default: ""
+  set_values:
+    description: >
+      One --set per line, key=value, applied last. The workflow's own
+      values (global.gom.*) go here.
+    required: false
+    default: ""
+  set_typed_values:
+    description: >
+      Like set_values, but passed with --set, so numbers and booleans keep
+      their type (runner counts, enabled switches). Applied after set_values.
+    required: false
+    default: ""
+  set_base64_values:
+    description: >
+      A JSON object of key -> string. Each value is base64-encoded and passed
+      with --set-string, after the others. For values that span lines, such
+      as a PEM certificate. Empty values are skipped.
+    required: false
+    default: ""
+  output_dir:
+    description: The component's folder in the CD repo checkout; replaced each run.
+    required: true
+  app_path:
+    description: The overlay's path in the CD repo (Argo CD's source path), for create.json.
+    required: false
+    default: ""
+  cd_repo_url:
+    description: The CD repo's URL, for create.json.
+    required: false
+    default: ""
+  core_stack_repo:
+    description: For create.json.
+    required: false
+    default: ""
+  core_stack_ref:
+    description: For create.json.
+    required: false
+    default: ""
+  helm_version:
+    description: Helm to install. Pinned.
+    required: false
+    default: v3.18.6
+
+outputs:
+  values_files:
+    description: The values files applied, in order.
+    value: ${{ steps.render.outputs.values_files }}
+  crds_file:
+    description: base/crds.yaml under output_dir, or empty when the render has no CRDs.
+    value: ${{ steps.render.outputs.crds_file }}
+  note:
+    description: What the pre-render check changed, if anything.
+    value: ${{ steps.render.outputs.note }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install Helm
+      uses: azure/setup-helm@v5
+      with:
+        version: ${{ inputs.helm_version }}
+
+    - name: Render
+      id: render
+      shell: bash
+      env:
+        CHART_DIR: ${{ inputs.chart_dir }}
+        COMPONENT: ${{ inputs.component }}
+        CLIENT_DIR: ${{ inputs.client_chart_dir }}
+        RELEASE: ${{ inputs.release }}
+        NAMESPACE: ${{ inputs.namespace }}
+        CLOUD: ${{ inputs.cloud }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        CLUSTER: ${{ inputs.cluster }}
+        PRE_RENDER: ${{ inputs.pre_render }}
+        SET_VALUES: ${{ inputs.set_values }}
+        SET_TYPED_VALUES: ${{ inputs.set_typed_values }}
+        SET_BASE64_VALUES: ${{ inputs.set_base64_values }}
+        OUTPUT_DIR: ${{ inputs.output_dir }}
+        APP_PATH: ${{ inputs.app_path }}
+        CD_REPO_URL: ${{ inputs.cd_repo_url }}
+        CORE_STACK_REPO: ${{ inputs.core_stack_repo }}
+        CORE_STACK_REF: ${{ inputs.core_stack_ref }}
+      run: bash "${{ github.action_path }}/render.sh"

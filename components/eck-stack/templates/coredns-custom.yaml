@@ -1,0 +1,48 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- if .Values.corednsCustom.enabled }}
+# kmtemplate's cluster/base/coredns-custom, applied with the ECK stack since
+# 2025Q1. AKS's CoreDNS imports this ConfigMap: internal.cloudapp.net goes to
+# Azure DNS (168.63.129.16), the deep NXDOMAIN lookups the search path
+# produces are answered locally, and only errors are logged.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coredns-custom
+  namespace: kube-system
+  labels:
+    addonmanager.kubernetes.io/mode: EnsureExists
+    k8s-app: kube-dns
+    kubernetes.io/cluster-service: "true"
+data:
+  internal.cloudapp.net.server: |
+    internal.cloudapp.net:53 {
+        metadata
+        errors
+        ready
+        prometheus :9153
+        forward . 168.63.129.16
+        cache {
+          success 5000 30
+          denial 2500 30
+          servfail 0
+        }
+        loop
+        reload
+        loadbalance
+        log . "{remote}:{port} - {>id} {type} {class} {name} {proto} {size} {>do} {>bufsize} {rcode} {>rflags} {rsize} {duration} {/forward/upstream} cloudapp.net" {
+          class error
+        }
+        template ANY ANY internal.cloudapp.net {
+          match "^(?:[^.]+\.){4,}internal\.cloudapp\.net\.$"
+          rcode NXDOMAIN
+          fallthrough
+        }
+    }
+  # No trailing newline, exactly as the agent's file had it.
+  log.override: |-
+    metadata
+    log . "{remote}:{port} - {>id} {type} {class} {name} {proto} {size} {>do} {>bufsize} {rcode} {>rflags} {rsize} {duration} {/forward/upstream}" {
+      class error
+    }
+{{- end }}

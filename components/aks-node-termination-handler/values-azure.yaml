@@ -1,0 +1,6 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Azure: nothing beyond values.yaml. The handler only exists for AKS spot
+# nodes, and needs no cloud identity: it reads the scheduled events from the
+# node's own metadata endpoint.
+{}

@@ -1,0 +1,33 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+name: Rollout strategy check
+description: >
+  Before a sync: a Deployment the new render moves to Recreate, or a
+  StatefulSet it moves to OnDelete, has its strategy set on the cluster first.
+  Argo CD's server-side apply cannot make that change on a workload whose
+  rollingUpdate settings are unowned defaults, and the API server refuses the
+  sync. Changes the strategy only, which restarts nothing; does nothing on a
+  first install or when the strategy does not change.
+
+inputs:
+  overlay:
+    description: The overlay folder Argo CD will apply (overlays/<environment>).
+    required: true
+  namespace:
+    description: The namespace of objects that name none.
+    required: true
+  field_manager:
+    description: The field manager the change is made as.
+    required: false
+    default: core-stack
+
+runs:
+  using: composite
+  steps:
+    - name: Rollout strategy check
+      shell: bash
+      env:
+        OVERLAY: ${{ inputs.overlay }}
+        NAMESPACE: ${{ inputs.namespace }}
+        FIELD_MANAGER: ${{ inputs.field_manager }}
+      run: python3 "${{ github.action_path }}/check.py"

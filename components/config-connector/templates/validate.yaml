@@ -1,0 +1,22 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+Renders nothing. Stops the render, before anything is committed, when Config
+Connector would run anywhere but GKE, outside its namespace, act in another
+namespace than nodepools, or run an operator image not pinned by digest.
+*/ -}}
+{{- $g := .Values.global.gom -}}
+{{- if ne $g.cloud "gcp" -}}
+{{- fail (printf "Config Connector is for GKE only (global.gom.cloud gcp), got %q" $g.cloud) -}}
+{{- end -}}
+{{- $_ := required "global.gom.cluster is required" $g.cluster -}}
+{{- $_ := required "global.gom.gcp.project is required" $g.gcp.project -}}
+{{- if ne .Release.Namespace "configconnector-operator-system" -}}
+{{- fail (printf "Config Connector's operator installs into configconnector-operator-system, got %q: its manifests name that namespace" .Release.Namespace) -}}
+{{- end -}}
+{{- if ne .Values.watchNamespace "nodepools" -}}
+{{- fail "watchNamespace must stay nodepools: its Google service account's Workload Identity binding is for cnrm-system/cnrm-controller-manager-nodepools" -}}
+{{- end -}}
+{{- if not (regexMatch "@sha256:[0-9a-f]{64}$" .Values.operator.image) -}}
+{{- fail "operator.image must be pinned by digest (...@sha256:...)" -}}
+{{- end -}}

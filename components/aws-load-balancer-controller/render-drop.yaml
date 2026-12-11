@@ -1,0 +1,13 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Read by render-component: upstream objects left out of the render, because
+# the wrapper makes them itself. An entry that matches nothing fails the
+# render: the upstream chart has changed, so check the replacement still
+# lines up before changing this.
+drop:
+  # The chart always renders the webhook's certificate Secret unless
+  # cert-manager is used; with _webhook-certs.tpl it would carry only the CA.
+  # webhook-cert-externalsecret.yaml makes the real one, same name.
+  - apiVersion: v1
+    kind: Secret
+    name: aws-load-balancer-tls

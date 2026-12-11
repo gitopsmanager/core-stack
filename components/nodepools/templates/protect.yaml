@@ -1,0 +1,60 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+Deleting the nodepools namespace deletes every pool resource in it, and the
+operator then deletes every real pool -- the system pool included. Deleting
+the operator's CRD does the same to every pool resource on the cluster. So
+both are refused, for everyone, by a native admission policy (Kubernetes
+1.30+): a pool is removed by removing it from its file, never by either of
+these.
+
+To remove node pools from the CD repo on purpose: set protect: false, sync,
+and only then delete.
+
+One exception, for a node pool CRD no component ships any more: the
+subscription's upgrade prune first deletes its objects
+with the operator told to keep the real pools (retain / skip, then
+--cascade=orphan), then sets core-stack.gitopsmanager.io/allow-delete: "true"
+on the CRD, and only a CRD carrying it may be deleted. The namespace has no
+such exception.
+*/ -}}
+{{- if .Values.protect }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: gitops-manager-protect-nodepools
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["DELETE"]
+        resources: ["namespaces"]
+      - apiGroups: ["apiextensions.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["DELETE"]
+        resources: ["customresourcedefinitions"]
+  validations:
+    - expression: >-
+        !(oldObject.metadata.name in ['nodepools',
+          'nodegroups.eks.services.k8s.aws',
+          'managedclustersagentpools.containerservice.azure.com'{{ if eq .Values.global.gom.cloud "gcp" }},
+          'containernodepools.container.cnrm.cloud.google.com'{{ end }}])
+        || (oldObject.kind == 'CustomResourceDefinition'
+            && has(oldObject.metadata.annotations)
+            && 'core-stack.gitopsmanager.io/allow-delete' in oldObject.metadata.annotations
+            && oldObject.metadata.annotations['core-stack.gitopsmanager.io/allow-delete'] == 'true')
+      messageExpression: >-
+        'Refused by GitOps Manager: deleting ' + oldObject.metadata.name +
+        ' would delete every node pool the CD repo manages on this cluster. Remove a pool from its file instead.'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: gitops-manager-protect-nodepools
+spec:
+  policyName: gitops-manager-protect-nodepools
+  validationActions: ["Deny"]
+{{- end }}

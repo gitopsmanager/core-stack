@@ -1,0 +1,81 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Vendor defaults for RedisInsight. There is no upstream chart: the templates
+# in this folder are the whole component.
+#
+# Layering, last wins (see render-component):
+#   this file
+#   -> the client's values.<environment>.yaml and values.<cluster>.yaml (in
+#      this folder of their core-stack repo; never shipped or overwritten)
+#   -> global.gom.* set by the workflow from its inputs
+#
+# Nothing differs between the clouds, so there is no values-<cloud>.yaml.
+#
+# Reproduces what kmtemplate/bitnami/redis installed (only RedisInsight; no
+# Redis server is part of it): Deployment redisinsight, Service
+# redisinsight-service on 80, the same selector (app: redisinsight), and the
+# same hosts.
+#
+# Namespace: redis. kmcore's application list says "all", which nothing in the
+# agent or the server reads; the server always rendered and applied it into
+# redis (RedisTemplateOverlay), so the hosts and the existing objects are
+# there. The workflow passes redis.
+
+# Set by the workflow on every render.
+global:
+  gom:
+    cloud: ""        # aws | azure
+    cluster: ""      # cluster name, as in the env map
+    dnsZone: ""      # the zone's subdomain, e.g. use-dev.example.com
+    zonePrefix: ""   # the zone's prefix, e.g. use-dev
+
+image:
+  # The repository kmtemplate used. redis/redisinsight is the newer name for
+  # the same image.
+  repository: redislabs/redisinsight
+  # Empty means the chart's appVersion, the 2026Q3 release's 3.8.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+replicas: 1
+
+# Kept as the kustomize install set them (RITRUSTEDORIGINS comes from the UI
+# host, in the template). Both look like RedisInsight 1.x settings that 2.x and
+# later do not read; not verified, so they stay.
+env:
+  RIPROXYENABLE: "true"
+
+# Placement, as every core component does it: only on nodes labelled
+# sku=<sku>, tolerating that sku's taint (redisinsight_sku in kmcore).
+sku: general
+
+resources: {}
+
+# The zone's wildcard certificate, synced into this namespace as the agent
+# copied it here before (RedisCheckZoneSecret). RedisInsight's own routes do
+# not name it (they use Traefik's default certificate); other routes in the
+# redis namespace may.
+zoneCert:
+  enabled: true
+  secretName: dns-zone-certs
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: cloud-secret-store
+  # Empty means the default for the cloud:
+  #   aws:   /EKSManagerZones/<zonePrefix>-dns-zone-certs  (Secrets Manager)
+  #   azure: <zonePrefix>-dns-zone-certs                    (Key Vault)
+  remoteKey: ""
+
+# The UI, at the hosts the kustomize install used. Each host has an Ingress on
+# web (redirected to https) and an IngressRoute on websecure.
+ui:
+  enabled: true
+  # Empty means <cluster>-<namespace>-redisinsights.<dnsZone>. Also the
+  # trusted origin (RITRUSTEDORIGINS).
+  host: ""
+  # The zone-wide alias, <namespace>-redisinsights.<dnsZone>, with no cluster
+  # in it. Only one cluster in a zone can answer it; turn it off on the others.
+  zoneHost:
+    enabled: true
+    host: ""

@@ -1,0 +1,294 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Vendor defaults for Argo CD, the first layer above the upstream chart's own.
+#
+# Layering, last wins (see render-component):
+#   upstream chart defaults
+#   -> this file
+#   -> values-<cloud>.yaml (in this folder)
+#   -> the client's values.<environment>.yaml and values.<cluster>.yaml (in
+#      this folder of their core-stack repo; never shipped or overwritten)
+#   -> global.gom.* set by the workflow from its inputs
+#
+# Reproduces what kmtemplate/argoproj/argocd installed (on kmcore's
+# cluster-install): namespace argocd, the same object names, server --insecure
+# behind Traefik with two replicas, the web UI hosts, the local users and the
+# admin password from the cloud store, and sku placement on every pod.
+#
+# The render must be the same every time: Argo CD manages itself from it, and a
+# value that changed on each render would be a change to sync on each render.
+# So nothing here is generated. The secrets the chart would otherwise render
+# are made on the cluster instead: argocd-secret by Terraform at cluster create,
+# Argo CD (its signing key, server.secretkey) and the ExternalSecret below
+# (password hashes); argocd-redis by the chart's redis-secret-init Job, which
+# runs as a PreSync hook under Argo CD and keeps an existing password.
+
+# Set by the workflow on every render. Kept under global so the upstream
+# chart's tpl'd values (configs.cm.url) can read them too.
+global:
+  gom:
+    cloud: ""        # aws | azure
+    cluster: ""      # cluster name, as in the env map
+    dnsZone: ""      # the zone's subdomain, e.g. use-dev.example.com
+    zonePrefix: ""   # the zone's prefix, e.g. use-dev
+    # The CD repo's URL exactly as Applications name it. install-component
+    # uses https://github.com/<owner>/<name>.git, so that is the form here.
+    cdRepoUrl: ""
+
+# Where every ExternalSecret below reads from: the store the
+# external-secrets component creates.
+secretStoreRef:
+  kind: ClusterSecretStore
+  name: cloud-secret-store
+
+# The project every core component's Application is in. install-component
+# refuses to run without it.
+project:
+  enabled: true
+  name: infra
+  # Empty means the CD repo (global.gom.cdRepoUrl), with and without .git.
+  sourceRepos: []
+  # Core components create cluster-scoped objects (CRDs, ClusterRoles,
+  # webhooks, IngressClasses), so everything is allowed, in this cluster only.
+
+# The CD repo's credentials: a GitHub App, as a repository Secret Argo CD
+# picks up by its label.
+#
+# FIRST INSTALL ORDER. This is an ExternalSecret, so it needs the External
+# Secrets Operator and its store, and on a new cluster Argo CD comes first:
+#   1. Terraform (eksmanager-bootstrap terraform/create-cluster, 4-platform)
+#      installs this chart with repoSecret, adminPassword and zoneCert
+#      disabled, and writes repo-secret and argocd-secret itself from the
+#      same store keys (never in a render: that would put the key in git).
+#   2. external-secrets.yml installs ESO and its store through that Argo CD.
+#   3. argo-cd.yml renders this chart with them enabled (the defaults here)
+#      and creates Argo CD's own Application. ESO takes repo-secret over by
+#      name, and merges the admin password into argocd-secret; delete the
+#      hand-made repo-secret first if ESO reports it is not its own.
+# The same applies to localUsers: an ExternalSecret applied before ESO's CRDs
+# exist fails to apply.
+repoSecret:
+  enabled: true
+  # Same name as the agent's, so a cluster it installed keeps one secret.
+  name: repo-secret
+  # "repository": credentials for exactly url. "repo-creds": a credential
+  # template for every repo whose URL starts with url (set url to the org,
+  # https://github.com/<org>, for that).
+  secretType: repository
+  # Empty means global.gom.cdRepoUrl.
+  url: ""
+  refreshInterval: 1h
+  # Empty means the key the agent falls back to (the GitHub App install
+  # writes it):
+  #   aws:   /EKSManager/global-cd-repo-secret  (Secrets Manager)
+  #   azure: global-cd-repo-secret              (Key Vault)
+  # The agent first tried <cluster>-agocd-repo-secret (sic), which nothing
+  # writes. The value is a Kubernetes Secret manifest as JSON, with
+  # data.githubAppID, data.githubAppInstallationID, data.githubAppPrivateKey
+  # and data.url, each base64-encoded; only the first three are used here.
+  remoteKey: ""
+
+# The admin password, from the cloud store, as the agent's
+# ArgoCDCreateAdminSecret set it. Merged into argocd-secret, which Argo CD
+# itself creates and also keeps server.secretkey in.
+#
+# Applied when the ExternalSecret changes, not hourly: the hash is salted, so
+# a periodic refresh would rewrite argocd-secret every time. To apply a new
+# password from the store, change the ExternalSecret (e.g. annotate it
+# force-sync=<timestamp>), the way the agent's step had to be re-run.
+adminPassword:
+  enabled: true
+  # Empty means <cluster>-argocd-admin-secret, under /EKSManager/ on AWS. JSON:
+  # {"data": {"password": "<base64>"}}, written by the GUI.
+  remoteKey: ""
+
+# Local accounts whose passwords come from the cloud store
+# (argocd-<name>-password, base64, written by the GUI's ArgoCD Users page),
+# merged into argocd-secret as accounts.<name>.password. Each name must also
+# be an account in argo-cd.configs.cm ("accounts.<name>": "apiKey, login" or
+# "login"); admins get "g, <name>, role:admin" in argo-cd.configs.rbac
+# policy.csv. The chart stops the render when an account is missing. Set
+# these in the client's components/argo-cd/values.<environment>.yaml, e.g.
+#   localUsers: [{name: client-deploy}]
+#   argo-cd:
+#     configs:
+#       cm:
+#         accounts.client-deploy: apiKey, login
+#       rbac:
+#         policy.csv: |
+#           g, client-deploy, role:admin
+localUsers: []
+
+# The zone's wildcard certificate in this namespace: the web UI Ingresses name
+# it, as they did before. Same keys as Traefik's.
+zoneCert:
+  enabled: true
+  secretName: dns-zone-certs
+  refreshInterval: 1h
+  # Empty means the default for the cloud:
+  #   aws:   /EKSManagerZones/<zonePrefix>-dns-zone-certs
+  #   azure: <zonePrefix>-dns-zone-certs
+  remoteKey: ""
+
+# The web UI, as the agent routed it: an Ingress on web (redirected to https)
+# and an IngressRoute on websecure, for each host.
+webUi:
+  enabled: true
+  # Empty means <cluster>-<namespace>-argocd-web-ui.<dnsZone>.
+  host: ""
+  # The zone-wide host <namespace>-argocd-web-ui.<dnsZone> the agent also
+  # created. Two clusters in one zone both claim it; turn it off on all but one.
+  zoneHost:
+    enabled: true
+    host: ""
+
+argo-cd:
+  # Names as the upstream manifests have them (argocd-server, argocd-redis
+  # ...), whatever the release is called.
+  fullnameOverride: argocd
+
+  crds:
+    install: true
+    # Kept if the release is ever removed: deleting them deletes every
+    # Application and AppProject.
+    keep: true
+
+  global:
+    image:
+      # The 2026Q3 release's version; the chart's default too, pinned here so
+      # a chart bump cannot move it unseen.
+      tag: v3.5.3
+    # Placement, as every core component does it: only on nodes labelled
+    # sku=<sku>, tolerating that sku's taint. Covers every Argo CD workload,
+    # redis and the redis-secret-init Job. Change both together.
+    affinity:
+      podAntiAffinity: soft
+      nodeAffinity:
+        type: hard
+        matchExpressions:
+          - key: sku
+            operator: In
+            values: [general]
+    tolerations:
+      - key: sku
+        operator: Equal
+        value: general
+        effect: NoSchedule
+
+  configs:
+    cm:
+      # The URL the UI is served at; tpl'd by the upstream chart.
+      url: "https://{{ .Values.global.gom.cluster }}-{{ .Release.Namespace }}-argocd-web-ui.{{ .Values.global.gom.dnsZone }}"
+      admin.enabled: true
+      # As the agent set it: CD repo kustomizations reach outside their folder.
+      kustomize.buildOptions: --load-restrictor LoadRestrictionsNone
+      # Node pools from the CD repo (the nodepools component): when an AKS
+      # agent pool is Healthy. Without a check Argo CD calls any resource of
+      # an unknown kind Healthy as soon as it exists, so a sync would report
+      # a node pool ready before Azure had made a single node. ASO reports one
+      # Ready condition with a severity: Info is working, Warning is a problem
+      # it keeps retrying, Error is stopped until the file changes. A Ready
+      # for an older generation describes the previous spec, not this one.
+      # (EKS node groups need nothing here: Argo CD's built-in check for ACK
+      # resources, _.services.k8s.aws/_, reads their Ready and ACK.Terminal.)
+      resource.customizations.health.containerservice.azure.com_ManagedClustersAgentPool: |
+        hs = {}
+        if obj.metadata ~= nil and obj.metadata.deletionTimestamp ~= nil then
+          hs.status = "Progressing"
+          hs.message = "Deleting the node pool"
+          return hs
+        end
+        if obj.status ~= nil and obj.status.conditions ~= nil then
+          for _, c in ipairs(obj.status.conditions) do
+            if c.type == "Ready" then
+              if c.observedGeneration ~= nil and obj.metadata.generation ~= nil and c.observedGeneration < obj.metadata.generation then
+                hs.status = "Progressing"
+                hs.message = "Waiting for Azure Service Operator to act on the latest change"
+                return hs
+              end
+              if c.status == "True" then
+                hs.status = "Healthy"
+                hs.message = c.message or ""
+                return hs
+              end
+              if c.severity == "Error" then
+                hs.status = "Degraded"
+              else
+                hs.status = "Progressing"
+              end
+              hs.message = (c.reason or "") .. ": " .. (c.message or "")
+              return hs
+            end
+          end
+        end
+        hs.status = "Progressing"
+        hs.message = "Waiting for Azure Service Operator"
+        return hs
+    rbac:
+      # As the agent set it: everyone can read, admins are named in policy.csv.
+      policy.default: role:readonly
+      policy.csv: ""
+    params:
+      # TLS ends at Traefik, which talks plain http to the server, as before.
+      server.insecure: true
+    secret:
+      # Not rendered: it would be a plain Secret (empty: Argo CD writes its
+      # signing key into it on start). argocd-server will not start without
+      # it, so Terraform creates it at cluster create, with the labels
+      # app.kubernetes.io/name=argocd-secret and
+      # app.kubernetes.io/part-of=argocd, before installing this chart; the
+      # ExternalSecret also creates it if it is missing.
+      createSecret: false
+
+  controller:
+    podAnnotations: &elasticLogs
+      # Filebeat hints: JSON logs, decoded at the top level, as before.
+      co.elastic.logs/enabled: "true"
+      co.elastic.logs/json.keys_under_root: "true"
+      co.elastic.logs/json.add_error_key: "true"
+      co.elastic.logs/json.message_key: "msg"
+
+  server:
+    # Two, as the agent ran it.
+    replicas: 2
+    podAnnotations: *elasticLogs
+
+  repoServer:
+    podAnnotations: *elasticLogs
+
+    # The health checks, looser than the upstream chart's (1 second, 3
+    # misses). The repo server's full check touches the disk its git
+    # checkouts are on; on a node under heavy disk or network load it takes
+    # longer than a second, and the kubelet then restarted a healthy pod
+    # again and again, with every Application left Unknown meanwhile (seen
+    # on a local cluster while images were being downloaded). A repo server
+    # that is really dead is still restarted, about a minute later.
+    livenessProbe:
+      timeoutSeconds: 5
+      failureThreshold: 6
+    readinessProbe:
+      timeoutSeconds: 5
+      failureThreshold: 6
+
+  applicationSet:
+    podAnnotations: *elasticLogs
+
+  notifications:
+    podAnnotations: *elasticLogs
+    secret:
+      # Not rendered, as above. Nothing is configured to send notifications;
+      # a client that adds a service provides the secret with an
+      # ExternalSecret of its own.
+      create: false
+
+  dex:
+    # Installed, as before; the chart's dex is v2.45.1, the release's.
+    podAnnotations: *elasticLogs
+
+  redis:
+    # The release's redis, from the same place the agent pulled it
+    # (kmcore base/redis: public.ecr.aws, which has no Docker Hub pull
+    # limits). The chart's default is a newer 8.6.
+    image:
+      repository: public.ecr.aws/docker/library/redis
+      tag: 8.2.3-alpine

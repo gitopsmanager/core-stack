@@ -1,0 +1,21 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v2
+name: config-connector
+description: >
+  GitOps Manager core stack, GKE only: Config Connector, the node pool and
+  workload identity operator. Creates, scales and deletes the cluster's node
+  pools from the ContainerNodePool resources the CD repo holds
+  (<cluster>/nodepools/render/), and the workload identities the GUI writes
+  to the CD repo, in the nodepools namespace and
+  nowhere else: namespaced mode, one ConfigConnectorContext, signed in as the
+  cluster's cnrm-<cluster> Google service account through Workload Identity.
+  Google ships the operator as plain manifests, not a chart, so they are
+  vendored here (templates/operator.yaml, UPSTREAM.md).
+type: application
+# The wrapper's own version. Bumped when anything in this folder changes.
+version: 0.1.0
+# The Config Connector operator version vendored in templates/operator.yaml.
+# Pinned exactly: the newest release at least two weeks old when pinned
+# (1.160.0, 23 Oct 2026; 17 days old on 9 Nov 2026).
+appVersion: "1.160.0"

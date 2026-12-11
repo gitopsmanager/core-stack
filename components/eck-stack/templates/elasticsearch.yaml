@@ -1,0 +1,148 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- $es := .Values.names.elasticsearch }}
+# The Elasticsearch cluster, field for field kmtemplate's elasticsearch.yaml.
+#
+# DATA: the name, the nodeSet names and the claim name (elasticsearch-data)
+# are its identity; a change to any of them makes ECK build a new cluster or
+# nodeSet. Anything in podTemplate rolls every Elasticsearch pod, one at a
+# time. Version changes are upgrades: the paid upgrade plan, snapshot first.
+apiVersion: elasticsearch.k8s.elastic.co/v1
+kind: Elasticsearch
+metadata:
+  name: {{ $es }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    # Never pruned, never deleted with the Application: removing this object
+    # removes the cluster.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  version: {{ .Values.stackVersion }}
+  # Volumes are deleted only when a nodeSet is scaled down, never when the
+  # cluster is deleted; with the Retain class the disks outlive both.
+  volumeClaimDeletePolicy: DeleteOnScaledownOnly
+  nodeSets:
+  - name: master-nodes
+    count: {{ .Values.elasticsearch.master.count }}
+    config:
+      node.roles: ["master","remote_cluster_client"]
+    podTemplate:
+      metadata:
+        labels:
+          scrape: es
+      spec:
+        affinity:
+          {{- include "gom-eck.skuAffinity" . | nindent 10 }}
+          # Attract masters to nodes where data nodes already exist
+          podAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                podAffinityTerm:
+                  labelSelector:
+                    matchExpressions:
+                      - key: elasticsearch.k8s.elastic.co/cluster-name
+                        operator: In
+                        values:
+                          - {{ $es }}
+                  topologyKey: kubernetes.io/hostname
+          # Spread masters across nodes. Preferred, not required, as before:
+          # it can't fix a pool with fewer nodes than masters.
+          podAntiAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                podAffinityTerm:
+                  labelSelector:
+                    matchExpressions:
+                      - key: elasticsearch.k8s.elastic.co/node-master
+                        operator: In
+                        values:
+                          - "true"
+                  topologyKey: kubernetes.io/hostname
+        tolerations:
+          {{- include "gom-eck.skuTolerations" . | nindent 8 }}
+        containers:
+        - name: elasticsearch
+          resources:
+            {{- toYaml .Values.elasticsearch.master.resources | nindent 12 }}
+        initContainers:
+          {{- include "gom-eck.esInitContainers" . | nindent 8 }}
+    volumeClaimTemplates:
+    - metadata:
+        name: elasticsearch-data
+      spec:
+        accessModes:
+        - ReadWriteOnce
+        resources:
+          requests:
+            storage: {{ .Values.elasticsearch.master.storage.size }}
+        storageClassName: {{ .Values.elasticsearch.master.storage.storageClassName }}
+  - name: data-nodes
+    count: {{ .Values.elasticsearch.data.count }}
+    config:
+      node.roles: ["data","ingest","transform","ml","remote_cluster_client"]
+    podTemplate:
+      metadata:
+        labels:
+          scrape: es
+      spec:
+        affinity:
+          {{- include "gom-eck.skuAffinity" . | nindent 10 }}
+          # Attract data nodes to nodes where masters already exist
+          podAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                podAffinityTerm:
+                  labelSelector:
+                    matchExpressions:
+                      - key: elasticsearch.k8s.elastic.co/node-master
+                        operator: In
+                        values:
+                          - "true"
+                  topologyKey: kubernetes.io/hostname
+          # Spread data nodes across nodes; masters are not repelled.
+          podAntiAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                podAffinityTerm:
+                  labelSelector:
+                    matchExpressions:
+                      - key: elasticsearch.k8s.elastic.co/cluster-name
+                        operator: In
+                        values:
+                          - {{ $es }}
+                      - key: elasticsearch.k8s.elastic.co/node-master
+                        operator: NotIn
+                        values:
+                          - "true"
+                  topologyKey: kubernetes.io/hostname
+        tolerations:
+          {{- include "gom-eck.skuTolerations" . | nindent 8 }}
+        containers:
+        - name: elasticsearch
+          resources:
+            {{- toYaml .Values.elasticsearch.data.resources | nindent 12 }}
+        initContainers:
+          {{- include "gom-eck.esInitContainers" . | nindent 8 }}
+    volumeClaimTemplates:
+    - metadata:
+        name: elasticsearch-data
+      spec:
+        accessModes:
+        - ReadWriteOnce
+        resources:
+          requests:
+            storage: {{ .Values.elasticsearch.data.storage.size }}
+        storageClassName: {{ .Values.elasticsearch.data.storage.storageClassName }}
+  podDisruptionBudget:
+    spec:
+      # maxUnavailable 1 allows one eviction at every size, so a node upgrade
+      # that has scaled the data nodes to zero can still drain the last
+      # master. With minAvailable it deadlocks.
+      maxUnavailable: 1
+      # The surviving master of a scaled-down cluster reports NOT Ready, so
+      # the budget is empty whatever it says; AlwaysAllow lets a pod that is
+      # serving nothing be evicted. Without it an AKS drain never finishes.
+      unhealthyPodEvictionPolicy: AlwaysAllow
+      selector:
+        matchLabels:
+          elasticsearch.k8s.elastic.co/cluster-name: {{ $es }}

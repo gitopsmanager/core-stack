@@ -1,0 +1,19 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+Renders nothing. Stops the render, before anything is committed, when the call
+is wrong or when a value would break taking over the existing install: the
+Deployment selector and the Service's clusterIP cannot be changed in place.
+*/ -}}
+{{- $g := .Values.global.gom -}}
+{{- if not (has $g.cloud (list "aws" "azure" "gcp")) -}}
+{{- fail (printf "global.gom.cloud must be aws, azure or gcp, got %q" $g.cloud) -}}
+{{- end -}}
+{{- $_ := required "global.gom.cluster is required" $g.cluster -}}
+{{- $k := index .Values "kube-state-metrics" -}}
+{{- if ne (toJson $k.selectorOverride) (toJson (dict "app.kubernetes.io/name" "kube-state-metrics")) -}}
+{{- fail "kube-state-metrics.selectorOverride must stay {app.kubernetes.io/name: kube-state-metrics}: the existing Deployment's selector is immutable" -}}
+{{- end -}}
+{{- if ne (toString $k.service.clusterIP) "None" -}}
+{{- fail "kube-state-metrics.service.clusterIP must stay None: the existing Service is headless, and clusterIP is immutable" -}}
+{{- end -}}

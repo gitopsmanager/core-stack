@@ -1,0 +1,76 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Example: apply a change to a cluster's node pools. In your copy of this repo,
+# copy it into `.github/workflows/` as apply-nodepools.yml.
+#
+# Edit components/nodepools/values.<cluster>.yaml, commit it to the branch you
+# run this on, then Actions -> apply-nodepools -> Run workflow. The format, and
+# worked examples of a change, are in components/nodepools/README.md.
+#
+# Repository variables: CD_REPO, CD_APP_CLIENT_ID, on AWS optionally
+# AWS_WORKLOAD_ROLE_ARN (a role to assume when the cluster is in another
+# account), and on Azure AZURE_RUNNER_CLIENT_ID, AZURE_TENANT_ID,
+# AZURE_SUBSCRIPTION_ID.
+# Secret: CD_APP_PRIVATE_KEY.
+name: apply-nodepools
+
+run-name: "Node pools on ${{ inputs.cluster }} -- requested by ${{ inputs.requested_by || github.actor }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      cloud:
+        type: choice
+        options: [aws, azure]
+      environment:
+        type: string
+      cluster:
+        type: string
+      zone_prefix:
+        description: e.g. use-dev. The pools' Environment tag, so keep it the same on every run.
+        type: string
+      region_or_resource_group:
+        description: AWS region, or the AKS resource group
+        type: string
+      removed_pools:
+        description: Cloud names of the pools this change removes from the file, comma separated
+        type: string
+        default: ""
+      requested_by:
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+# One change at a time per cluster: the next run reads the file as this one left it.
+concurrency:
+  group: apply-nodepools-${{ inputs.cluster }}
+  cancel-in-progress: false
+
+jobs:
+  nodepools:
+    uses: ./.github/workflows/nodepools.yml
+    with:
+      runs_on: ${{ format('gom-{0}-long', inputs.cloud) }}
+      core_stack_repo: ${{ github.repository }}
+      # This commit holds both the core stack and your values file.
+      core_stack_ref: ${{ github.sha }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      zone_prefix: ${{ inputs.zone_prefix }}
+      removed_pools: ${{ inputs.removed_pools }}
+      aws_region: ${{ inputs.cloud == 'aws' && inputs.region_or_resource_group || '' }}
+      aws_role_arn: ${{ vars.AWS_WORKLOAD_ROLE_ARN }}
+      azure_resource_group: ${{ inputs.cloud == 'azure' && inputs.region_or_resource_group || '' }}
+      azure_client_id: ${{ vars.AZURE_RUNNER_CLIENT_ID }}
+      azure_tenant_id: ${{ vars.AZURE_TENANT_ID }}
+      azure_subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      cd_repo: ${{ vars.CD_REPO }}
+      cd_app_client_id: ${{ vars.CD_APP_CLIENT_ID }}
+      requested_by: ${{ inputs.requested_by || github.actor }}
+      request_id: ${{ github.run_id }}
+    secrets:
+      cd_app_private_key: ${{ secrets.CD_APP_PRIVATE_KEY }}

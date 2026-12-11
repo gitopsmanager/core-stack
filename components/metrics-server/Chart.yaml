@@ -1,0 +1,24 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v2
+name: metrics-server
+description: >
+  GitOps Manager core stack: metrics-server, the resource metrics API
+  (kubectl top, HPA). For EKS clusters that do not run the EKS managed add-on;
+  AKS ships its own. A wrapper around the upstream chart that sets the vendor
+  defaults.
+type: application
+# The wrapper's own version. Bumped when anything in this folder changes,
+# including the dependency below.
+version: 0.1.0
+# The metrics-server version the pinned upstream chart ships.
+appVersion: "v0.9.0"
+dependencies:
+  # Pinned exactly. Not in the 2026Q3 kmcore release: the platform installs
+  # metrics-server as the EKS managed add-on (latest at cluster creation), so
+  # there is no release version to follow. This is the newest chart that was
+  # at least two weeks old when pinned (3.14.0, released 19 Aug 2026,
+  # metrics-server v0.9.0). Renovate proposes bumps; nothing floats.
+  - name: metrics-server
+    version: 3.14.0
+    repository: https://kubernetes-sigs.github.io/metrics-server/

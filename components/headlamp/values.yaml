@@ -1,0 +1,181 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Vendor defaults for Headlamp, the first layer above the upstream chart's own.
+#
+# Layering, last wins (see render-component):
+#   upstream chart defaults
+#   -> this file
+#   -> the client's values.<environment>.yaml and values.<cluster>.yaml (in
+#      this folder of their core-stack repo; never shipped or overwritten)
+#   -> global.gom.* and oidc.* set by the workflow from its inputs
+#
+# The clouds differ only in where the OIDC document and the certificate are
+# kept, which the templates work out from global.gom.cloud, so there is no
+# values-<cloud>.yaml.
+#
+# Outside this chart: the redirect URI https://<host>/oidc-callback on the
+# Entra app registration is added by headlamp.yml after the install. Which
+# Entra groups may do what in the cluster is left to the client, set up ad hoc.
+#
+# Reproduces what kmtemplate/headlamp/headlamp installed: namespace headlamp
+# (not kube-system, whatever kmcore's application list says: the agent always
+# used headlamp, and the redirect URI registered on the Entra app names it),
+# the headlamp Service on 80, the same OIDC flags read from the same
+# headlamp-oidc secret, and the same host.
+#
+# THE SELECTOR DOES NOT MATCH the kustomize install. Its overlay added
+# `app: headlamp` to the Deployment's selector; the upstream chart selects on
+# app.kubernetes.io/name + instance only and has no value to add to it. Taking
+# over a cluster the agent installed means deleting the agent's Deployment
+# first (kubectl -n headlamp delete deployment headlamp); the UI is down until
+# the new pod is ready.
+
+# Set by the workflow on every render.
+global:
+  gom:
+    cloud: ""        # aws | azure
+    cluster: ""      # cluster name, as in the env map
+    dnsZone: ""      # the zone's subdomain, e.g. use-dev.example.com
+    zonePrefix: ""   # the zone's prefix, e.g. use-dev
+
+# Sign-in through Entra ID. The identity bootstrap (create-headlamp-app) keeps
+# one document per cloud holding every setting: a Kubernetes Secret manifest
+# as JSON, values base64-encoded under data.*. ESO turns it into the
+# headlamp-oidc secret the Deployment reads, as the agent did by applying it.
+#
+# Each setting below, when set, is used instead of the store's. The client
+# secret is never a value: it only ever comes from the store.
+oidc:
+  # Same name as before: the agent's tooling and the Deployment read it.
+  secretName: headlamp-oidc
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    # On AWS the document is in the shared services account's Secrets Manager
+    # (AwsSharedServicesAccountRegion), which the cluster's own store may not
+    # reach. Point this at a store that does.
+    name: cloud-secret-store
+  # Empty means the default for the cloud:
+  #   aws:   /EKSManagerBootstrap/headlamp-oidc  (Secrets Manager)
+  #   azure: global-headlamp-oidc                (Key Vault)
+  remoteKey: ""
+  clientID: ""
+  issuerURL: ""            # https://login.microsoftonline.com/<tenant>/v2.0
+  scopes: ""               # comma-separated
+  validatorClientID: ""    # AKS only; empty in the AWS document
+  validatorIssuerURL: ""   # AKS only; empty in the AWS document
+  useAccessToken: ""       # "true" on AKS, "false" on EKS
+
+# The zone's wildcard certificate, synced into this namespace: the IngressRoute
+# serves it, and the Deployment mounts it, as before.
+zoneCert:
+  enabled: true
+  secretName: dns-zone-certs
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: cloud-secret-store
+  # Empty means the default for the cloud:
+  #   aws:   /EKSManagerZones/<zonePrefix>-dns-zone-certs  (Secrets Manager)
+  #   azure: <zonePrefix>-dns-zone-certs                    (Key Vault)
+  remoteKey: ""
+
+# The UI, at the host the kustomize install used. The Ingress carries the
+# external-dns record; the IngressRoute serves websecure.
+ui:
+  enabled: true
+  # Empty means <cluster>-<namespace>-headlamp.<dnsZone>. The redirect URI
+  # registered on the Entra app is https://<this host>/oidc-callback.
+  host: ""
+
+headlamp:
+  # Release "headlamp" keeps the names and the instance label: Deployment,
+  # Service and service account headlamp, ClusterRoleBinding headlamp-admin.
+  fullnameOverride: headlamp
+
+  config:
+    oidc:
+      # No Secret from the chart: the render refuses plain Secrets, and the
+      # settings come from the ExternalSecret above.
+      secret:
+        create: false
+      externalSecret:
+        enabled: false
+
+  # Every setting from headlamp-oidc, as the kustomize overlay read them. No
+  # `optional`: a missing key stops the pod (CreateContainerConfigError)
+  # rather than starting it without sign-in.
+  #
+  # For each of these the chart writes the matching -oidc-* flag
+  # (-oidc-client-id=$(OIDC_CLIENT_ID) and so on), in the order the kustomize
+  # install had them. It does so because the entries carry no `value`; check
+  # the rendered args after a chart bump.
+  env:
+    - name: OIDC_CLIENT_ID
+      valueFrom:
+        secretKeyRef: {name: headlamp-oidc, key: clientID}
+    - name: OIDC_CLIENT_SECRET
+      valueFrom:
+        secretKeyRef: {name: headlamp-oidc, key: clientSecret}
+    - name: OIDC_ISSUER_URL
+      valueFrom:
+        secretKeyRef: {name: headlamp-oidc, key: issuerURL}
+    - name: OIDC_USE_ACCESS_TOKEN
+      valueFrom:
+        secretKeyRef: {name: headlamp-oidc, key: useAccessToken}
+    - name: OIDC_SCOPES
+      valueFrom:
+        secretKeyRef: {name: headlamp-oidc, key: scopes}
+    - name: OIDC_VALIDATOR_CLIENT_ID
+      valueFrom:
+        secretKeyRef: {name: headlamp-oidc, key: validatorClientID}
+    - name: OIDC_VALIDATOR_ISSUER_URL
+      valueFrom:
+        secretKeyRef: {name: headlamp-oidc, key: validatorIssuerURL}
+
+  # Mounted as before. Nothing in Headlamp's flags reads them; kept so the pod
+  # spec is the one the agent installed.
+  volumes:
+    - name: dns-zone-certs
+      secret:
+        secretName: dns-zone-certs
+    - name: headlamp-oidc
+      secret:
+        secretName: headlamp-oidc
+  volumeMounts:
+    - name: dns-zone-certs
+      mountPath: /etc/ssl/certs/dns-zone-certs
+      readOnly: true
+    - name: headlamp-oidc
+      mountPath: /etc/headlamp/oidc
+      readOnly: true
+
+  # Placement, as every core component does it: only on nodes labelled
+  # sku=<sku>, tolerating that sku's taint. Change both together.
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: sku
+                operator: In
+                values: [general]
+  tolerations:
+    - key: sku
+      operator: Equal
+      value: general
+      effect: NoSchedule
+
+  # cluster-admin for the service account, as the kustomize install granted
+  # (headlamp-admin).
+  clusterRoleBinding:
+    create: true
+    clusterRoleName: cluster-admin
+
+  service:
+    type: ClusterIP
+    port: 80
+
+  # The routes are this chart's own (templates/ui-routes.yaml).
+  ingress:
+    enabled: false

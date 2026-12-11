@@ -1,0 +1,6 @@
+dependencies:
+- name: iam-chart
+  repository: oci://public.ecr.aws/aws-controllers-k8s
+  version: 1.11.0
+digest: sha256:0ddcf19648474217a9c18f14cb90a7fef647f07540c15cc036151357e5b10d43
+generated: "2026-11-09T15:09:18.5924552+01:00"

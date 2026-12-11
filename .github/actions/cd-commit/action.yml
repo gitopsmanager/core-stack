@@ -1,0 +1,85 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+name: Commit to the CD repo
+description: >
+  Commit one component's rendered folder from the CD repo checkout, through a
+  pull request squash-merged with retries (gitopsmanager/Auto-Commit-Squash-Merge),
+  so another run's commit is merged with, never overwritten: edits to other
+  files or lines both land, and an edit to the same lines fails. Reports the
+  commit Argo CD should sync to, and the one before it for a rollback.
+
+inputs:
+  repo_dir:
+    description: The CD repo checkout, relative to the workspace.
+    required: true
+  repo:
+    description: The CD repo, owner/name.
+    required: true
+  token:
+    description: A token that can push, open and merge pull requests on the CD repo.
+    required: true
+  path:
+    description: The folder to commit, relative to repo_dir.
+    required: true
+  extra_paths:
+    description: >
+      More paths to commit with it, relative to repo_dir or starting with the
+      repo_dir name (a client values file a pre-render check changed). Empty
+      for none.
+    required: false
+    default: ""
+  message:
+    description: Commit message.
+    required: true
+  branch:
+    description: Branch to merge into.
+    required: false
+    default: main
+
+outputs:
+  changed:
+    description: "true when the render differed from what was committed."
+    value: ${{ steps.commit.outputs.changed }}
+  commit_sha:
+    description: The commit Argo CD should be synced to (HEAD when nothing changed).
+    value: ${{ steps.commit.outputs.commit_sha }}
+  previous_sha:
+    description: >
+      The commit before this change when the folder already existed, for a
+      rollback. Empty for a first install: there is nothing to go back to.
+    value: ${{ steps.commit.outputs.previous_sha }}
+  pr_url:
+    description: The pull request the change went through.
+    value: ${{ steps.commit.outputs.pr_url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Paths and repo
+      id: args
+      shell: bash
+      env:
+        EXTRA: ${{ inputs.extra_paths }}
+        REPO_DIR: ${{ inputs.repo_dir }}
+        REPO: ${{ inputs.repo }}
+      run: |
+        set -euo pipefail
+        [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "::error::repo must be owner/name, got '$REPO'"; exit 1; }
+        extra=""
+        for p in $EXTRA; do extra="$extra ${p#"$REPO_DIR"/}"; done
+        { echo "extra=${extra# }"; echo "owner=${REPO%%/*}"; echo "name=${REPO#*/}"; } >> "$GITHUB_OUTPUT"
+
+    - name: Commit and squash-merge
+      id: commit
+      uses: gitopsmanager/Auto-Commit-Squash-Merge@v2
+      with:
+        token: ${{ inputs.token }}
+        repo_owner: ${{ steps.args.outputs.owner }}
+        repo_name: ${{ steps.args.outputs.name }}
+        path: ${{ inputs.repo_dir }}
+        repo_path_rel: ${{ inputs.path }}
+        extra_paths: ${{ steps.args.outputs.extra }}
+        base_branch: ${{ inputs.branch }}
+        commit_message: ${{ inputs.message }}
+        skip_if_unchanged: "true"
+        push_auth: token

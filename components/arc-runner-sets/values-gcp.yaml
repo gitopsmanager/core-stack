@@ -1,0 +1,8 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Google Cloud: the scale set names for a GKE cluster, after the AWS and
+# Azure ones.
+build:
+  runnerScaleSetName: gcp-linux-self-hosted-build-runner
+deploy:
+  runnerScaleSetName: gcp-linux-self-hosted-deploy-runner

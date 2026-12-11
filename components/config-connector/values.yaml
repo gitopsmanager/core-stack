@@ -1,0 +1,42 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Vendor defaults for Config Connector.
+#
+# Layering, last wins (see render-component):
+#   this file
+#   -> the client's values.<environment>.yaml and values.<cluster>.yaml (in
+#      this folder of their core-stack repo; never shipped or overwritten)
+#   -> global.gom.* set by the workflow from its inputs
+#
+# The node pool operator on GKE: release config-connector in
+# configconnector-operator-system (the operator), which runs Config Connector
+# in namespaced mode. Its controller for the nodepools namespace runs as
+# cnrm-system/cnrm-controller-manager-nodepools and acts as the Google service
+# account cnrm-<cluster> (gkemanager-bootstrap terraform/cluster-identities/cnrm:
+# the Workload Identity binding for that Kubernetes service account; node pool
+# rights on this cluster only, through a custom role; gom-app-* service
+# accounts; project IAM grants limited to a fixed list of roles).
+#
+# CRDs: the operator's own few are in templates/operator.yaml; Config Connector
+# installs its resource CRDs itself once the ConfigConnector object exists.
+# Namespaced mode means its controller acts only in a namespace with a
+# ConfigConnectorContext, and there is one: nodepools. validate.yaml refuses a
+# render that changes either.
+
+# Set by the workflow on every render.
+global:
+  gom:
+    cloud: ""        # gcp; anything else stops the render
+    cluster: ""      # cluster name, as in the env map
+    gcp:
+      project: ""    # the cluster's project
+
+operator:
+  # The operator image of the vendored release, by digest (gcr.io manifest
+  # digest of gke-release/cnrm/operator:1.160.0, read 9 Nov 2026). The
+  # operator pins the controller images it starts itself.
+  image: gcr.io/gke-release/cnrm/operator:1.160.0@sha256:f4b294b15f2a3c8ea2643ac4f731430d5b4878b809653d5a40ea72e8525c41f5
+
+# The one namespace Config Connector acts in. Not a setting: validate.yaml
+# refuses anything else.
+watchNamespace: nodepools

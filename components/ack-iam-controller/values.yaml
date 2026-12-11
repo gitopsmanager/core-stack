@@ -1,0 +1,60 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Vendor defaults for the ACK iam-controller, the first layer above the
+# upstream chart's own.
+#
+# Layering, last wins (see render-component):
+#   upstream chart defaults
+#   -> this file
+#   -> the client's values.<environment>.yaml and values.<cluster>.yaml (in
+#      this folder of their core-stack repo; never shipped or overwritten)
+#   -> global.gom.* set by the workflow from its inputs
+#
+# The workload role operator: release ack-iam-controller in ack-system,
+# running as the service account ack-iam-controller, which the cluster's Pod
+# Identity association maps to EKSManager-<cluster>-ack-iam (eksmanager-bootstrap
+# terraform/modules/ack-identity). That role may make, change and delete
+# EKSManager-app-<cluster>-* roles, each with the EKSManagerAppBoundary
+# permission boundary, and nothing else; the account's EKSManagerRoleBoundary
+# caps it again.
+#
+# What it reconciles is narrowed here, and validate.yaml refuses a render that
+# widens it: Role resources, in the nodepools namespace only.
+
+# Set by the workflow on every render.
+global:
+  gom:
+    cloud: ""        # aws; anything else stops the render
+    cluster: ""      # cluster name, as in the env map
+    aws:
+      region: ""     # the cluster's region (IAM is global; the SDK still wants one)
+
+ack:
+  fullnameOverride: ack-iam-controller
+  serviceAccount:
+    create: true
+    name: ack-iam-controller
+
+  installScope: namespace
+  watchNamespace: nodepools
+  reconcile:
+    resources:
+      - Role
+
+  enableCARM: false
+
+  # A Role file removed deletes the role only when its file says
+  # services.k8s.aws/deletion-policy: delete (the GUI writes
+  # retain, and delete only after the GUI's "delete the role too").
+  deletionPolicy: retain
+
+  resourceTags: []
+
+  featureGates:
+    ResourceAdoption: true
+
+  deployment:
+    tolerations:
+      - key: CriticalAddonsOnly
+        operator: Exists
+    priorityClassName: system-cluster-critical

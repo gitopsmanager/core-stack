@@ -1,0 +1,193 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Write the env-map ConfigMap (ENV_MAP) into every arc-* namespace on every
+# cluster, as the agent's UpdateEnvMapGithubARC did. The deploy runners read
+# it as $ENV_MAP (k8s-load-env, k8s-deploy, k8s-helm-deploy); without it they
+# do not start.
+#
+# Started by the GUI whenever the env map changes (a zone, its environment, a
+# pod identity), with the map from EnvMapHelper.GetEnvMapJson: the same points
+# at which it sent UpdateEnvMapGithubARC to the agent. Or by hand.
+#
+# Which clusters: the clusters input when given; otherwise every cluster the
+# create recorded in the repo this runs in (clusters/<cluster>.outputs.json,
+# the client's bootstrap repo). One job per cluster; one that fails does not
+# stop the others, as the agent carried on past a failing cluster.
+#
+# Synced into the client's bootstrap repo as core-arc-env-map.yml.
+name: arc-env-map
+
+run-name: "Update env-map on ${{ inputs.clusters != '' && 'the given clusters' || 'every cluster' }} -- ${{ inputs.requested_by || github.actor }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      env_map:
+        description: The env map, as JSON.
+        required: true
+        type: string
+      clusters:
+        description: >
+          JSON list of clusters. Empty means every clusters/*.outputs.json in
+          this repo. AWS: {"cluster","cloud":"aws","account_id","region"}.
+          Azure: {"cluster","cloud":"azure","subscription_id","resource_group"}.
+          Google Cloud: {"cluster","cloud":"gcp","project","location"}.
+        required: false
+        type: string
+        default: ""
+      requested_by:
+        description: The GUI user, when the GUI starts it.
+        required: false
+        type: string
+        default: ""
+      runs_on:
+        description: >
+          Runner label. Empty means the create-cluster CodeBuild runner of the
+          repo this runs in. The GUI passes gom-azure-adhoc when it starts this
+          in the Azure core-stack repo for AKS clusters (no agent).
+        required: false
+        type: string
+        default: ""
+  workflow_call:
+    inputs:
+      env_map:
+        type: string
+        required: true
+      clusters:
+        type: string
+        required: false
+        default: ""
+      requested_by:
+        type: string
+        required: false
+        default: ""
+      runs_on:
+        description: Runner label. Empty means the create-cluster CodeBuild runner of the repo this runs in.
+        type: string
+        required: false
+        default: ""
+      core_stack_repo:
+        type: string
+        required: false
+        default: gitopsmanager/core-stack
+      core_stack_ref:
+        description: Tag or commit of core-stack for its actions. Empty means vars.CORE_STACK_REF.
+        type: string
+        required: false
+        default: ""
+      admin_role_name:
+        description: AWS. The role assumed in each cluster's account.
+        type: string
+        required: false
+        default: EKSManagerAdminRole
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  # Two changes in a row: the second waits, and its map is the one left.
+  group: arc-env-map
+  cancel-in-progress: false
+
+jobs:
+  clusters:
+    runs-on: ${{ inputs.runs_on != '' && inputs.runs_on || format('codebuild-{0}-{1}-{2}', vars.CREATE_CLUSTER_PROJECT, github.run_id, github.run_attempt) }}
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - name: Check out this repo
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Clusters
+        id: list
+        shell: bash
+        env:
+          CLUSTERS: ${{ inputs.clusters }}
+          ENV_MAP_JSON: ${{ inputs.env_map }}
+        run: |
+          set -euo pipefail
+          python3 - <<'EOF'
+          import glob, json, os, sys
+          try:
+              json.loads(os.environ["ENV_MAP_JSON"])
+          except ValueError as e:
+              sys.exit(f"::error::env_map is not JSON: {e}")
+          given = os.environ.get("CLUSTERS", "").strip()
+          if given:
+              try:
+                  clusters = json.loads(given)
+              except ValueError as e:
+                  sys.exit(f"::error::clusters is not JSON: {e}")
+          else:
+              clusters = []
+              for path in sorted(glob.glob("clusters/*.outputs.json")):
+                  out = json.load(open(path))
+                  name = os.path.basename(path)[:-len(".outputs.json")]
+                  if out.get("cloud") == "gcp":
+                      clusters.append({"cluster": name, "cloud": "gcp",
+                                       "project": out.get("project", ""), "location": out.get("location", "")})
+                  elif out.get("cloud") == "azure":
+                      clusters.append({"cluster": name, "cloud": "azure", "subscription_id": out.get("subscription_id", ""),
+                                       "resource_group": out.get("resource_group", "")})
+                  else:
+                      clusters.append({"cluster": name, "cloud": "aws", "account_id": out.get("account_id", ""),
+                                       "region": out.get("region", "")})
+          for c in clusters:
+              cloud = c.get("cloud")
+              need = {"aws": ("cluster", "account_id", "region"),
+                      "azure": ("cluster", "subscription_id", "resource_group"),
+                      "gcp": ("cluster", "project", "location")}.get(cloud)
+              if not need:
+                  sys.exit(f"::error::cluster {c.get('cluster')!r}: cloud must be aws, azure or gcp")
+              missing = [k for k in need if not c.get(k)]
+              if missing:
+                  sys.exit(f"::error::cluster {c.get('cluster')!r} has no {', '.join(missing)}")
+          print(f"{len(clusters)} cluster(s): {', '.join(c['cluster'] for c in clusters) or 'none'}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("matrix=" + json.dumps({"include": clusters}) + "\n")
+          EOF
+
+  apply:
+    needs: clusters
+    if: ${{ fromJSON(needs.clusters.outputs.matrix).include[0] != null }}
+    runs-on: ${{ inputs.runs_on != '' && inputs.runs_on || format('codebuild-{0}-{1}-{2}', vars.CREATE_CLUSTER_PROJECT, github.run_id, github.run_attempt) }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.clusters.outputs.matrix) }}
+    name: env-map ${{ matrix.cluster }}
+    steps:
+      - name: Check out core-stack
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.core_stack_repo || 'gitopsmanager/core-stack' }}
+          ref: ${{ inputs.core_stack_ref != '' && inputs.core_stack_ref || vars.CORE_STACK_REF }}
+          path: core-stack
+          persist-credentials: false
+
+      - name: Cloud login
+        uses: ./core-stack/.github/actions/cloud-login
+        with:
+          cloud: ${{ matrix.cloud }}
+          aws_region: ${{ matrix.region }}
+          aws_auth: ambient
+          aws_role_arn: ${{ matrix.cloud == 'aws' && format('arn:aws:iam::{0}:role/{1}', matrix.account_id, inputs.admin_role_name || 'EKSManagerAdminRole') || '' }}
+          azure_subscription_id: ${{ matrix.subscription_id }}
+          gcp_project: ${{ matrix.project }}
+
+      - name: Kube context
+        uses: ./core-stack/.github/actions/kube-context
+        with:
+          cloud: ${{ matrix.cloud }}
+          cluster: ${{ matrix.cluster }}
+          aws_region: ${{ matrix.region }}
+          azure_resource_group: ${{ matrix.resource_group }}
+          gcp_project: ${{ matrix.project }}
+          gcp_location: ${{ matrix.location }}
+
+      - name: Apply env-map
+        uses: ./core-stack/.github/actions/apply-env-map
+        with:
+          env_map: ${{ inputs.env_map }}

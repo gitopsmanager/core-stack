@@ -1,0 +1,79 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Vendor defaults for the Cluster Autoscaler, the first layer above the
+# upstream chart's own. AWS only: the chart refuses any other cloud. AKS
+# scales its node pools with its own built-in autoscaler.
+#
+# Layering, last wins (see render-component):
+#   upstream chart defaults
+#   -> this file
+#   (no values-<cloud>.yaml: everything here is AWS already)
+#   -> the client's values.<environment>.yaml and values.<cluster>.yaml (in
+#      this folder of their core-stack repo; never shipped or overwritten)
+#   -> global.gom.* set by the workflow from its inputs
+#
+# Reproduces what kmtemplate/autoscaler/cluster-autoscaler installed. Release
+# cluster-autoscaler with cloud provider aws gives the same names
+# (cluster-autoscaler-aws-cluster-autoscaler) and the same selector
+# (app.kubernetes.io/name aws-cluster-autoscaler, instance cluster-autoscaler)
+# as the agent's, so the release must keep that name.
+
+# Set by the workflow on every render. Kept under global so the upstream
+# chart's tpl'd values can read them too.
+global:
+  gom:
+    cloud: ""        # aws; anything else stops the render
+    cluster: ""      # the EKS cluster name, as in the env map
+    aws:
+      # Given explicitly so the autoscaler never reads instance metadata,
+      # which pods cannot reach once the node group's IMDS hop limit is 1.
+      region: ""
+      # How the pod gets its AWS credentials.
+      #   podIdentity: an EKS Pod Identity association on
+      #     kube-system/cluster-autoscaler, made when the cluster is created,
+      #     against EKSManager-<cluster>-cluster-autoscaler. Nothing goes on
+      #     the service account, and this chart does not create the
+      #     association.
+      #   irsa: the role ARN below goes on the service account. The role's
+      #     trust policy must then allow the cluster's OIDC provider.
+      identity: podIdentity
+      # Required with irsa; with podIdentity it is not used here.
+      clusterAutoscalerRoleArn: ""
+
+cluster-autoscaler:
+  cloudProvider: aws
+
+  # The service account is the wrapper's (templates/serviceaccount.yaml), so
+  # its identity annotation can follow global.gom. Named cluster-autoscaler,
+  # not the chart's generated name: the Pod Identity association is bound to
+  # that name, and under any other the pod gets no credentials (which shows
+  # as a failure to reach the EC2 metadata service).
+  rbac:
+    serviceAccount:
+      create: false
+      name: cluster-autoscaler
+
+  # Which Auto Scaling Groups it may scale: those carrying both tags, written
+  # onto the ASG when the node group is created. The tag is
+  # k8s.io/cluster-autoscaler/<cluster>, with no prefix. A mismatch is silent:
+  # the autoscaler starts, discovers no groups, and never scales anything.
+  autoDiscovery:
+    # Only switches auto-discovery on; the tags below carry the name. (The
+    # chart's default tag reads clusterName without a second tpl pass, so it
+    # cannot carry global.gom.)
+    clusterName: "{{ .Values.global.gom.cluster }}"
+    tags:
+      - k8s.io/cluster-autoscaler/enabled
+      - k8s.io/cluster-autoscaler/{{ .Values.global.gom.cluster }}
+  awsRegion: "{{ .Values.global.gom.aws.region }}"
+
+  # NOT the usual sku placement, as kmtemplate decided: on the general pool
+  # the autoscaler would sit on nodes it may itself scale down. Tolerating
+  # CriticalAddonsOnly lets it run with CoreDNS on the system pool. A
+  # toleration only permits, it does not attract: pinning would need a label
+  # on the system pool, which the cluster build does not set. operator
+  # Exists, so a change to the taint's value cannot silently stop it matching.
+  tolerations:
+    - key: CriticalAddonsOnly
+      operator: Exists
+      effect: NoSchedule

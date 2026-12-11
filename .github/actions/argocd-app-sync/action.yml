@@ -1,0 +1,103 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+name: Argo CD app sync
+description: >
+  Create or update the Argo CD Application for one component, start one sync
+  of the given commit, and wait until it is Synced and Healthy. The
+  Application has no automated sync or self-heal: it changes only when a run
+  syncs it. Talks to the Application
+  resource with kubectl, so it needs only the kube context, not the Argo CD
+  API or a password. On failure it prints what Argo CD reported.
+
+inputs:
+  app_name:
+    description: Application name, e.g. traefik.
+    required: true
+  argocd_namespace:
+    description: Namespace Argo CD runs in.
+    required: false
+    default: argocd
+  project:
+    description: Argo CD project. The core stack's is infra, from the argo-cd component.
+    required: false
+    default: infra
+  repo_url:
+    description: CD repo URL, as Argo CD knows it.
+    required: true
+  revision:
+    description: Branch Argo CD tracks.
+    required: false
+    default: main
+  path:
+    description: Folder in the CD repo, the one cd-commit pushed.
+    required: true
+  destination_namespace:
+    description: Namespace the component installs into.
+    required: true
+  expected_sha:
+    description: The commit to wait for. Empty waits for whatever is current.
+    required: false
+    default: ""
+  core_stack_ref:
+    description: >
+      The core-stack tag or commit this component was installed from. Recorded
+      on the Application, where check-upgrade reads it.
+    required: false
+    default: ""
+  timeout_seconds:
+    description: How long to wait for Synced and Healthy.
+    required: false
+    default: "600"
+  ignore_differences:
+    description: >
+      A JSON array of Argo CD ignoreDifferences entries, for fields something
+      on the cluster rewrites (an operator injecting a webhook caBundle). Set
+      on the Application with RespectIgnoreDifferences=true, so a sync leaves
+      those fields alone too. Empty for none.
+    required: false
+    default: ""
+  directory_recurse:
+    description: >
+      "true" to apply every YAML file under path, in every folder (a cluster's
+      own folder); "false" (the default) for a component's
+      overlay.
+    required: false
+    default: "false"
+  directory_exclude:
+    description: Argo CD's directory exclude glob, with directory_recurse. Empty for none.
+    required: false
+    default: ""
+  require_healthy:
+    description: >
+      "true" (the default) waits for Synced and Healthy. "false" waits for
+      Synced only and prints the health: a cluster's own folder holds objects
+      the run did not touch, whose health is not this run's to fail on.
+    required: false
+    default: "true"
+  create_namespace:
+    description: '"true" (the default) creates the destination namespace (CreateNamespace=true).'
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Apply Application and wait
+      shell: bash
+      env:
+        APP: ${{ inputs.app_name }}
+        ARGO_NS: ${{ inputs.argocd_namespace }}
+        PROJECT: ${{ inputs.project }}
+        REPO_URL: ${{ inputs.repo_url }}
+        REVISION: ${{ inputs.revision }}
+        APP_PATH: ${{ inputs.path }}
+        DEST_NS: ${{ inputs.destination_namespace }}
+        EXPECTED_SHA: ${{ inputs.expected_sha }}
+        TIMEOUT: ${{ inputs.timeout_seconds }}
+        CORE_STACK_REF: ${{ inputs.core_stack_ref }}
+        IGNORE_DIFFERENCES: ${{ inputs.ignore_differences }}
+        DIR_RECURSE: ${{ inputs.directory_recurse }}
+        DIR_EXCLUDE: ${{ inputs.directory_exclude }}
+        REQUIRE_HEALTHY: ${{ inputs.require_healthy }}
+        CREATE_NAMESPACE: ${{ inputs.create_namespace }}
+      run: bash "${{ github.action_path }}/sync.sh"

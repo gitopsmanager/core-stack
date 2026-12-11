@@ -1,0 +1,19 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# The Slack payload, posted for each scheduled event. The same file and name
+# as the agent's install; the channel and user come from values. The .Event
+# and .NodeName placeholders are the handler's own Go template, written out
+# literally (escaped below) for it to fill in.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-files
+  namespace: {{ .Release.Namespace }}
+data:
+  slack-payload.json: |
+    {
+      "channel": {{ .Values.webhook.channel | toJson }},
+      "username": {{ .Values.webhook.username | toJson }},
+      "text": "Received {{`{{ .Event.EventType }}`}} from {{`{{ .Event.EventSource }}`}} for {{`{{ .NodeName }}`}} ({{`{{ .ClusterName }}`}})",
+      "icon_emoji": ":ghost:"
+    }

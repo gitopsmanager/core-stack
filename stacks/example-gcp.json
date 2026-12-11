@@ -1,0 +1,18 @@
+{
+  "$comment": "Copyright (c) 2026 GitOps Manager, S.L. SPDX-License-Identifier: Apache-2.0 -- A GKE cluster's settings for install-core-stack.yml; copy to stacks/<cluster>.json. Identities through GKE Workload Identity: roles granted to the Kubernetes service accounts, or the optional Google service accounts below.",
+  "cluster": "example-gcp",
+  "cloud": "gcp",
+  "environment": "dev",
+  "runs_on": "gom-gcp-long",
+  "gcp_project": "client-dev",
+  "gcp_location": "europe-west1",
+  "dns_zone": "gce-dev.client.example.com",
+  "zone_prefix": "gce-dev",
+  "dns_zone_project": "client-shared",
+  "dns_zone_type": "private",
+  "gcp_secrets_project": "client-shared",
+  "cd_repo": "client/client-cd",
+  "cd_app_client_id": "Iv23liExampleClient0",
+  "github_org": "client",
+  "install_eck": false
+}

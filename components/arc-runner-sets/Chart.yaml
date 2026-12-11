@@ -1,0 +1,42 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v2
+name: arc-runner-sets
+description: >
+  GitOps Manager core stack: GitHub organisations' self-hosted runners. A
+  wrapper around the upstream gha-runner-scale-set chart, installed as one
+  release per organisation (shared.enabled: the GitHub App secret and the zone
+  CA, both ExternalSecrets, and the runners' shared service account) and one
+  release per runner scale set, a build or a deploy instance, any number of
+  each (tools/arc_instances.py).
+type: application
+# The wrapper's own version. Bumped when anything in this folder changes,
+# including the dependencies below.
+version: 0.2.0
+# The ARC version the pinned upstream chart ships: the 2026Q3 release's.
+appVersion: "0.14.2"
+dependencies:
+  # The same upstream chart twice, under two aliases: each alias is a scale set
+  # with its own values (build: and deploy:) and its own resource names, which
+  # the chart derives from runnerScaleSetName. An instance release turns on
+  # exactly one of them; the organisation's release neither.
+  #
+  # Pinned exactly, to the chart the 2026Q3 release ships (kmcore
+  # actions/gha-runner-scale-set/base/latest_release.txt), and always the same
+  # version as arc-controller. An OCI chart: helm dependency build pulls it
+  # with no repo add.
+  #
+  # NOT updated in place: see arc-controller. ARC upgrades are replace mode,
+  # run by the paid upgrade workflow.
+  - name: gha-runner-scale-set
+    alias: build
+    version: 0.14.2
+    repository: oci://ghcr.io/actions/actions-runner-controller-charts
+    # A boolean in a values file. The workflow's --set-string values are
+    # strings, and Helm ignores a string condition.
+    condition: build.enabled
+  - name: gha-runner-scale-set
+    alias: deploy
+    version: 0.14.2
+    repository: oci://ghcr.io/actions/actions-runner-controller-charts
+    condition: deploy.enabled

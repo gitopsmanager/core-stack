@@ -1,0 +1,143 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Vendor defaults for the External Secrets Operator, the first layer above the
+# upstream chart's own.
+#
+# Layering, last wins (see render-component):
+#   upstream chart defaults
+#   -> this file
+#   -> values-<cloud>.yaml (in this folder)
+#   -> the client's values.<environment>.yaml and values.<cluster>.yaml (in
+#      this folder of their core-stack repo; never shipped or overwritten)
+#   -> global.gom.* set by the workflow from its inputs
+#
+# New with the core stack: the agent read the cloud store itself and wrote
+# plain Secrets, so there is nothing on a cluster to take over.
+
+# Set by the workflow on every render.
+global:
+  gom:
+    cloud: ""        # aws | azure | gcp
+    # A local test cluster (k3s; examples/k3s). Set by the render on a runner
+    # with GOM_LOCAL_CLUSTER=true, never by hand: the store then reads
+    # localStore.namespace of the same cluster, and no cloud value is needed.
+    local: false
+    aws:
+      # The region the agent's secrets live in: the shared services region
+      # (SSM /EKSManager/config/shared-services-region), NOT the cluster's.
+      # Everything is under /EKSManager/ and /EKSManagerZones/ there.
+      region: ""
+      # How the operator's pod gets its first AWS credentials, in the
+      # CLUSTER's account. See values-aws.yaml.
+      #   podIdentity (default): an EKS Pod Identity association on
+      #     external-secrets/external-secrets against EKSManager-<cluster>-eso,
+      #     made by Terraform at cluster create. Nothing goes on the service
+      #     account, and this chart does not make the association.
+      #   irsa: esoRoleArn goes on the service account
+      #     (eks.amazonaws.com/role-arn); its trust must allow the cluster's
+      #     OIDC provider for system:serviceaccount:external-secrets:external-secrets.
+      identity: podIdentity
+      # Required with irsa only.
+      esoRoleArn: ""
+      # Required. The role in the shared services account that the store
+      # assumes from the pod's credentials, and that reads the secrets.
+      #
+      # TEMPORARY: this is EKSManagerAgentRole
+      # (arn:aws:iam::<shared services account>:role/EKSManagerAgentRole),
+      # the one role the secrets SCP already exempts. It MUST CHANGE to the
+      # dedicated read-only role, EKSManager-eso-reader, once that exists and
+      # the SCP names it (docs/aws-roles-and-scp.md). Agent role access is far
+      # more than a store needs.
+      secretsRoleArn: ""
+    azure:
+      # Key Vault name, without .vault.azure.net.
+      keyVaultName: ""
+      # Client ID of the managed identity (or app) that reads the vault, with
+      # a federated credential for
+      # system:serviceaccount:external-secrets:external-secrets.
+      esoClientId: ""
+      tenantId: ""
+    gcp:
+      # The project the secrets are in (Secret Manager): the shared services
+      # project. Names are bare, as in Key Vault.
+      secretsProject: ""
+      # Optional: a Google service account for GKE Workload Identity
+      # (iam.gke.io/gcp-service-account). Empty: the roles are granted to
+      # external-secrets/external-secrets itself.
+      esoServiceAccount: ""
+
+# The one store every component's ExternalSecret names.
+clusterSecretStore:
+  enabled: true
+  name: cloud-secret-store
+
+# A local test cluster only (global.gom.local): the namespace whose Secrets
+# stand in for the cloud secret store. It must exist before the install; this
+# chart only grants the operator read access to it.
+localStore:
+  namespace: gom-local-secrets
+
+# The operator's service account is created here, not by the upstream chart:
+# the chart does not template its annotations, and the role ARN or client ID
+# comes from global.gom. Keep the name: the Pod Identity association, the IRSA
+# trust and the Azure federated credential are all written for it.
+serviceAccount:
+  name: external-secrets
+
+external-secrets:
+  # Release "external-secrets" in namespace external-secrets.
+  fullnameOverride: external-secrets
+
+  installCRDs: true
+  crds:
+    # v1 only. Nothing in the core stack uses v1beta1.
+    unsafeServeV1Beta1: false
+    conversion:
+      enabled: false
+
+  serviceAccount:
+    create: false
+    name: external-secrets
+
+  # The validating webhook and its cert controller, ON (the chart's
+  # defaults, set so it is a decision). A bad ExternalSecret or store is
+  # rejected at apply time instead of failing quietly in its status.
+  #
+  # The cert controller makes the webhook's certificate on the cluster, so
+  # nothing is in git:
+  #   - the chart renders the Secret external-secrets-webhook EMPTY (no data),
+  #     which render-component allows; the cert controller fills it;
+  #   - it writes the CA into the webhook configurations' caBundle (and into
+  #     the CRDs' conversion webhook, which it skips while conversion is off,
+  #     as here). external-secrets.yml passes Argo CD ignoreDifferences for
+  #     those fields and the Secret's data, or Argo CD would report drift and
+  #     every install or upgrade sync would wipe them.
+  #
+  # The webhook's failurePolicy is Fail: while it is down, store and
+  # ExternalSecret changes are refused (reads and syncs of existing secrets
+  # carry on). The store below waits for it (sync wave 1).
+  webhook:
+    create: true
+    affinity: &generalAffinity
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: sku
+                  operator: In
+                  values: [general]
+    tolerations: &generalTolerations
+      - key: sku
+        operator: Equal
+        value: general
+        effect: NoSchedule
+  certController:
+    create: true
+    affinity: *generalAffinity
+    tolerations: *generalTolerations
+
+  # Placement, as every core component does it: only on nodes labelled
+  # sku=<sku>, tolerating that sku's taint, for the operator and (above) the
+  # webhook and cert controller. Change them together.
+  affinity: *generalAffinity
+  tolerations: *generalTolerations

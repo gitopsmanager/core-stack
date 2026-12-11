@@ -1,0 +1,36 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Node pools from the CD repo.
+#
+# Layering, last wins (see render-component):
+#   this file
+#   -> the client's values.<cluster>.yaml (in this folder of their core-stack
+#      repo): `pools:`, in the format in README.md. No version: pre-render.py
+#      renders each pool at its live one, a new pool at the cluster's.
+#   -> resolved:, added to the staged copy by pre-render.py, which the
+#      templates render
+#   -> global.gom.* set by the workflow from its inputs
+#
+# Release nodepools in nodepools: one Argo CD Application per cluster, with
+# no resources finalizer (deleting it deletes no pool) and the namespace made
+# by CreateNamespace (it does not own the namespace either). Removing a pool
+# from the file deletes that pool: Argo CD prunes the resource and the
+# operator deletes it in the cloud.
+
+# Set by the workflow on every render.
+global:
+  gom:
+    cloud: ""        # aws or azure
+    cluster: ""      # cluster name, as in the env map
+    zonePrefix: ""   # the Environment tag the agent gave its pools
+
+# The client's values.<cluster>.yaml sets these (README.md).
+pools: []
+
+# Written by pre-render.py at render time; empty here so a render without it
+# stops (templates/validate.yaml).
+resolved: {}
+
+# The admission policy that refuses deleting the nodepools namespace and the
+# operators' CRDs. Off only to remove node pools from the CD repo on purpose.
+protect: true

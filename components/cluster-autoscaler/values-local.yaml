@@ -1,0 +1,9 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# A local test cluster only (the runner has GOM_LOCAL_CLUSTER=true;
+# examples/k3s). Read after values-aws.yaml, never on a cloud.
+#
+# Installed, with no pod: there is no Auto Scaling Group to scale and no AWS
+# to ask. The chart, its permissions and its Application are still exercised.
+cluster-autoscaler:
+  replicaCount: 0

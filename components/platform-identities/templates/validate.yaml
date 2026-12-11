@@ -1,0 +1,57 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+Renders nothing. Stops the render, before anything is committed, when the
+release is not in nodepools (the only namespace the operators act on), a
+value pre-render.py resolves is missing, or a component is asked for that
+this chart has no policy or role for.
+*/ -}}
+{{- $g := .Values.global.gom -}}
+{{- $r := .Values.resolved -}}
+{{- $_ := required "global.gom.cluster is required" $g.cluster -}}
+{{- if ne .Release.Namespace "nodepools" -}}
+{{- fail (printf "platform-identities installs into nodepools, got %q: the operators act on nothing else" .Release.Namespace) -}}
+{{- end -}}
+{{- if eq $g.cloud "aws" -}}
+{{- $_ := required "global.gom.aws.region is required" $g.aws.region -}}
+{{- if not (regexMatch "^[0-9]{12}$" (toString $r.accountId)) -}}
+{{- fail "resolved.accountId is missing: pre-render.py did not run" -}}
+{{- end -}}
+{{- if not (regexMatch "^arn:aws:iam::[0-9]{12}:role/EKSManagerAgentRole$" (toString $r.secretsRoleArn)) -}}
+{{- fail "resolved.secretsRoleArn must be the shared services account's EKSManagerAgentRole (External Secrets' hop)" -}}
+{{- end -}}
+{{- range $k, $_ := .Values.components.aws -}}
+{{- if not (has $k (list "autoscaler" "lbc" "eso")) -}}
+{{- fail (printf "no platform policy for %q on EKS: autoscaler, lbc or eso" $k) -}}
+{{- end -}}
+{{- end -}}
+{{- else if eq $g.cloud "azure" -}}
+{{- $_ := required "global.gom.azure.subscriptionId is required" $g.azure.subscriptionId -}}
+{{- $_ := required "global.gom.azure.resourceGroup is required" $g.azure.resourceGroup -}}
+{{- $_ := required "resolved.location is required (pre-render.py)" $r.location -}}
+{{- if not (hasPrefix "https://" (toString $r.issuer)) -}}
+{{- fail "resolved.issuer is missing: the cluster's OIDC issuer must be on" -}}
+{{- end -}}
+{{- range $k, $_ := .Values.components.azure -}}
+{{- if not (has $k (list "external-secrets" "external-dns")) -}}
+{{- fail (printf "no platform role list for %q on AKS: external-secrets or external-dns" $k) -}}
+{{- end -}}
+{{- end -}}
+{{- if hasKey .Values.components.azure "external-secrets" -}}
+{{- if not (regexMatch "(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\\.KeyVault/vaults/[^/]+$" (toString $r.keyVaultId)) -}}
+{{- fail "resolved.keyVaultId is not a Key Vault's resource ID" -}}
+{{- end -}}
+{{- end -}}
+{{- if hasKey .Values.components.azure "external-dns" -}}
+{{- if not $r.dnsZoneIds -}}
+{{- fail "resolved.dnsZoneIds is empty: external-dns needs its zones" -}}
+{{- end -}}
+{{- range $r.dnsZoneIds -}}
+{{- if not (regexMatch "(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\\.Network/(dnszones|privateDnsZones)/[^/]+$" .) -}}
+{{- fail (printf "%q is not a DNS zone's resource ID" .) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- else -}}
+{{- fail (printf "platform-identities is for aws or azure (Google: Config Connector, separately), got %q" $g.cloud) -}}
+{{- end -}}

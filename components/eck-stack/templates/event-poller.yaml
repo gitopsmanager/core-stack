@@ -1,0 +1,133 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- if .Values.eventPoller.enabled }}
+# kmtemplate's eventrouter.yaml. Its file says kube-system, but the agent's
+# kustomization put it in the stack's namespace, so that is where it is.
+# Every minute it prints the last minute's Kubernetes events as JSON lines,
+# which Filebeat picks up through the co.elastic.logs hints.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kube-event-poller
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: event-poller
+  namespace: {{ .Release.Namespace }}
+data:
+  event-poller.py: |
+    import time
+    import json
+    import datetime
+    from kubernetes import client, config
+
+    config.load_incluster_config()
+    v1 = client.CoreV1Api()
+
+    seen_uids = set()
+
+    while True:
+        try:
+            events = v1.list_event_for_all_namespaces().items
+            cutoff = datetime.datetime.utcnow() - datetime.timedelta(seconds=65)
+
+            for e in events:
+                ts = e.last_timestamp or e.event_time or e.first_timestamp
+                if not ts:
+                    continue
+
+                ts = ts.replace(tzinfo=None)
+                if ts < cutoff:
+                    continue
+
+                if e.metadata.uid in seen_uids:
+                    continue
+
+                seen_uids.add(e.metadata.uid)
+
+                simplified = {
+                    "namespace": e.metadata.namespace,
+                    "object_kind": e.involved_object.kind,
+                    "object_name": e.involved_object.name,
+                    "reason": e.reason,
+                    "type": e.type,
+                    "source_component": (e.source or {}).component if e.source else None,
+                    "message": e.message,
+                    "timestamp": ts.isoformat(),
+                }
+
+                print(json.dumps(simplified), flush=True)
+
+        except Exception as ex:
+            print(f"Error polling events: {ex}", flush=True)
+
+        time.sleep(60)
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kube-event-poller
+rules:
+- apiGroups: [""]
+  resources: ["events"]
+  verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kube-event-poller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kube-event-poller
+subjects:
+- kind: ServiceAccount
+  name: kube-event-poller
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kube-event-poller
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: kube-event-poller
+spec:
+  replicas: 1
+  # The agent's selector, unchanged: a selector is immutable.
+  selector:
+    matchLabels:
+      app: kube-event-poller
+  template:
+    metadata:
+      labels:
+        app: kube-event-poller
+        tier: control-plane-addons
+      annotations:
+        co.elastic.logs/enabled: "true"
+        co.elastic.logs/json: "true"
+        co.elastic.logs/json.add_error_key: "true"
+        co.elastic.logs/json.keys_under_root: "true"
+    spec:
+      serviceAccountName: kube-event-poller
+      affinity:
+        {{- include "gom-eck.skuAffinity" . | nindent 8 }}
+      tolerations:
+        {{- include "gom-eck.skuTolerations" . | nindent 6 }}
+      containers:
+        - name: parser
+          image: {{ .Values.eventPoller.image }}
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - pip install --no-cache-dir kubernetes && python /app/event-poller.py
+          volumeMounts:
+            - name: poller-code
+              mountPath: /app
+      volumes:
+        - name: poller-code
+          configMap:
+            name: event-poller
+{{- end }}

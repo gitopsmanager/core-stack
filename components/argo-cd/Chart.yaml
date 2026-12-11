@@ -1,0 +1,24 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v2
+name: argo-cd
+description: >
+  GitOps Manager core stack: Argo CD, which installs every other component
+  from the CD repo, and itself. A wrapper around the upstream chart that adds
+  the "infra" project, the CD repo's credentials, the admin and local user
+  passwords and the zone certificate (all ExternalSecrets), and the web UI
+  routes, and sets the vendor defaults.
+type: application
+# The wrapper's own version. Bumped when anything in this folder changes,
+# including the dependency below.
+version: 0.1.0
+# The Argo CD version the pinned upstream chart ships: the 2026Q3 release's.
+appVersion: "v3.5.3"
+dependencies:
+  # Pinned exactly. 10.9.6 is the last chart whose appVersion is v3.5.3, the
+  # version the 2026Q3 release ships (kmcore applications_2026Q3.json,
+  # notes-kmcore-2026Q3.md); 10.9.7 moved to v3.5.4. Renovate proposes bumps;
+  # nothing floats.
+  - name: argo-cd
+    version: 10.9.6
+    repository: https://argoproj.github.io/argo-helm

@@ -1,0 +1,26 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v2
+name: platform-identities
+description: >
+  GitOps Manager core stack: the identities the platform components run as,
+  made by the cluster's own operator instead of Terraform, for a cluster
+  created with platform_identities on. Renders only operator objects, in the
+  nodepools namespace (the only one the operators act on).
+  EKS (ACK iam-controller and eks-controller): the cluster autoscaler, the AWS
+  Load Balancer Controller and External Secrets, each a role
+  EKSManager-platform-<cluster>-<component> born under EKSManagerPlatformBoundary
+  (the ceiling of what those components need, never more), its trust pinned to
+  this cluster, and its Pod Identity association.
+  AKS (Azure Service Operator): External Secrets and external-dns, each a
+  managed identity <cluster>-<component> in the cluster's resource group, its
+  federated credential, and its role assignments -- only roles on the fixed
+  list setup lets ASO grant (Key Vault Secrets User on the vault, DNS Zone
+  Contributor / Private DNS Zone Contributor on the zones).
+  Not here, made with the cluster by Terraform because they must exist before
+  any operator runs: the control plane and node roles (kubelet identity on
+  AKS), the operator's own identity, the EKS add-ons' roles (EBS CSI), and
+  external-dns on EKS (the client's own role, in hosted-zones.json).
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

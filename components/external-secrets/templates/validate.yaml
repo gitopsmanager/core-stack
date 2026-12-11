@@ -1,0 +1,43 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+Renders nothing. Stops the render, before anything is committed, when a value
+the store needs is missing: a store pointing at the wrong region or an empty
+vault name fails every ExternalSecret on the cluster, quietly, one by one.
+*/ -}}
+{{- $g := .Values.global.gom -}}
+{{- if not (has $g.cloud (list "aws" "azure" "gcp")) -}}
+{{- fail (printf "global.gom.cloud must be aws, azure or gcp, got %q" $g.cloud) -}}
+{{- end -}}
+{{- if ne .Release.Namespace "external-secrets" -}}
+{{- fail (printf "install into namespace external-secrets, not %q: the Pod Identity association, the IRSA trust and the federated credential name system:serviceaccount:external-secrets:%s" .Release.Namespace .Values.serviceAccount.name) -}}
+{{- end -}}
+{{- if $g.local -}}
+{{- /* A local test cluster: the store is a namespace of the cluster itself. */ -}}
+{{- $_ := required "localStore.namespace is required on a local test cluster: the namespace the store reads" .Values.localStore.namespace -}}
+{{- else -}}
+{{- if eq $g.cloud "aws" -}}
+{{- $_ := required "global.gom.aws.region is required on AWS: the shared services region, where the secrets are" $g.aws.region -}}
+{{- if not (has $g.aws.identity (list "podIdentity" "irsa")) -}}
+{{- fail (printf "global.gom.aws.identity must be podIdentity or irsa, got %q" $g.aws.identity) -}}
+{{- end -}}
+{{- if eq $g.aws.identity "irsa" -}}
+{{- $_ := required "global.gom.aws.esoRoleArn is required with identity irsa: the operator's IRSA role" $g.aws.esoRoleArn -}}
+{{- if not (regexMatch "^arn:aws[a-z-]*:iam::[0-9]{12}:role/" $g.aws.esoRoleArn) -}}
+{{- fail (printf "global.gom.aws.esoRoleArn must be an IAM role ARN, got %q" $g.aws.esoRoleArn) -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := required "global.gom.aws.secretsRoleArn is required on AWS: the shared services role the store assumes (for now EKSManagerAgentRole)" $g.aws.secretsRoleArn -}}
+{{- if not (regexMatch "^arn:aws[a-z-]*:iam::[0-9]{12}:role/" $g.aws.secretsRoleArn) -}}
+{{- fail (printf "global.gom.aws.secretsRoleArn must be an IAM role ARN, got %q" $g.aws.secretsRoleArn) -}}
+{{- end -}}
+{{- end -}}
+{{- if eq $g.cloud "azure" -}}
+{{- $_ := required "global.gom.azure.keyVaultName is required on Azure" $g.azure.keyVaultName -}}
+{{- $_ := required "global.gom.azure.esoClientId is required on Azure: the identity that reads the vault" $g.azure.esoClientId -}}
+{{- $_ := required "global.gom.azure.tenantId is required on Azure" $g.azure.tenantId -}}
+{{- end -}}
+{{- if eq $g.cloud "gcp" -}}
+{{- $_ := required "global.gom.gcp.secretsProject is required on Google Cloud: the project the secrets are in" $g.gcp.secretsProject -}}
+{{- end -}}
+{{- end -}}

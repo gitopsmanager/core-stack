@@ -1,0 +1,23 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- if not .Values.shared.enabled }}
+# What this instance is, as the GUI asked for it: tools/arc_instances.py reads
+# it back from the CD repo's render so a core stack upgrade renders every
+# instance again, and only those (a deleted one stays deleted).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gom-arc-instance-{{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    gitopsmanager.io/arc-instance: "true"
+data:
+  org: {{ .Values.instance.org | quote }}
+  kind: {{ .Values.instance.kind | quote }}
+  name: {{ .Values.instance.name | quote }}
+  group: {{ .Values.instance.group | quote }}
+  labels: {{ .Values.instance.labels | quote }}
+  minRunners: {{ .Values.instance.minRunners | toString | quote }}
+  maxRunners: {{ .Values.instance.maxRunners | toString | quote }}
+  sku: {{ .Values.instance.sku | quote }}
+{{- end }}

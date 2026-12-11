@@ -1,0 +1,15 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Azure: Key Vault, read with workload identity.
+#
+# The service account (templates/serviceaccount.yaml) carries
+# azure.workload.identity/client-id = global.gom.azure.esoClientId. The store
+# names that service account (serviceAccountRef), so the operator requests a
+# token for it and exchanges it with Entra ID; the identity needs a federated
+# credential for system:serviceaccount:external-secrets:external-secrets on
+# the cluster's OIDC issuer, and "Key Vault Secrets User" on the vault.
+external-secrets:
+  # The workload identity webhook's opt-in label, so the pod also gets the
+  # identity's environment (and the default credential chain works).
+  podLabels:
+    azure.workload.identity/use: "true"

@@ -1,0 +1,88 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Vendor defaults for the ARC controller, the first layer above the upstream
+# chart's own.
+#
+# Layering, last wins (see render-component):
+#   upstream chart defaults
+#   -> this file
+#   -> values-<cloud>.yaml (in this folder, if any)
+#   -> the client's values.<environment>.yaml and values.<cluster>.yaml (in
+#      this folder of their core-stack repo; never shipped or overwritten)
+#   -> global.gom.* set by the workflow from its inputs
+#
+# Reproduces what kmtemplate/actions/gha-runner-scale-set-controller installed:
+# release "arc" in arc-system, so the Deployment, its service account and its
+# roles are all arc-gha-rs-controller and the selector's instance label is
+# "arc". The workflow installs it as release "arc"; the chart refuses any other
+# release or namespace (templates/validate.yaml), because the selector is
+# immutable and every runner scale set names this service account.
+#
+# The CRDs come from the upstream chart's crds/ folder and are rendered with
+# --include-crds; Argo CD applies them server side (they are too big for a
+# client-side apply).
+
+# Set by the workflow on every render.
+global:
+  gom:
+    cloud: ""        # aws | azure
+    cluster: ""      # cluster name, as in the env map
+
+# The agent's install widened the controller's ClusterRole with these two
+# rules (kmtemplate overlays/kustomization.yaml). The upstream ClusterRole
+# keeps its own name and rules, so they are carried as a second ClusterRole
+# bound to the same service account. Taking over a cluster, the agent's
+# patched arc-gha-rs-controller ClusterRole is overwritten with upstream's, and
+# this one keeps the grant in place.
+#
+# Upstream does not need them: each scale set's manager Role grants the
+# controller what it uses in the runner namespace. Kept because that is what
+# runs today; turning it off is a decision for a tested upgrade, not a takeover.
+extraClusterRole:
+  enabled: true
+  rules:
+    - apiGroups: [""]
+      resources: ["secrets", "configmaps"]
+      verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+    - apiGroups: ["rbac.authorization.k8s.io"]
+      resources: ["roles", "rolebindings", "clusterroles", "clusterrolebindings"]
+      verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+
+gha-runner-scale-set-controller:
+  replicaCount: 1
+
+  # The image tag follows the chart's appVersion (0.14.2). The listener pods
+  # the controller starts use the same image.
+  image:
+    repository: ghcr.io/actions/gha-runner-scale-set-controller
+    pullPolicy: IfNotPresent
+
+  # The flags the agent's install ran with (they are also upstream's defaults).
+  # No metrics block, so the metrics listeners stay off (=0), as before.
+  flags:
+    logLevel: debug
+    logFormat: text
+    runnerMaxConcurrentReconciles: 2
+    updateStrategy: immediate
+
+  # Placement, as every core component does it: only on nodes labelled
+  # sku=general, tolerating that sku's taint. kmcore's applications list gives
+  # the controller sku general (its runners use sku arc). The spot toleration
+  # is the agent's: on AKS the controller may land on a spot pool.
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: sku
+                operator: In
+                values: [general]
+  tolerations:
+    - key: sku
+      operator: Equal
+      value: general
+      effect: NoSchedule
+    - key: kubernetes.azure.com/scalesetpriority
+      operator: Equal
+      value: spot
+      effect: NoSchedule

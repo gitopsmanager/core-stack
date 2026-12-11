@@ -1,0 +1,61 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- if .Values.webUi.enabled }}
+{{- $hosts := list (dict "name" "argocd-web-ui" "host" (include "gom-argocd.host" .)) }}
+{{- if .Values.webUi.zoneHost.enabled }}
+{{- $hosts = append $hosts (dict "name" "argocd-web-ui-zone" "host" (include "gom-argocd.zoneHost" .)) }}
+{{- end }}
+{{- range $hosts }}
+# {{ .host }}, as the kustomize install routed it: plain http on web is
+# redirected to https; websecure goes to the server's http port (it runs
+# --insecure) with Traefik's default certificate.
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .name }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    kubernetes.io/ingress.class: traefik
+    traefik.ingress.kubernetes.io/router.entrypoints: web
+    traefik.ingress.kubernetes.io/router.middlewares: kube-system-redirect-to-https@kubernetescrd
+spec:
+  rules:
+    - host: {{ .host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: argocd-server
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - {{ .host }}
+      secretName: {{ $.Values.zoneCert.secretName }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ .name }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    # Only routes with this class are picked up (Traefik's providers.kubernetesCRD).
+    kubernetes.io/ingress.class: traefik-internal
+    traefik.ingress.kubernetes.io/logs: "true"
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - kind: Rule
+      match: Host(`{{ .host }}`)
+      priority: 10
+      services:
+        - kind: Service
+          name: argocd-server
+          port: 80
+  tls: {}
+{{- end }}
+{{- end }}

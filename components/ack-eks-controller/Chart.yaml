@@ -1,0 +1,27 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v2
+name: ack-eks-controller
+description: >
+  GitOps Manager core stack, EKS only: the ACK eks-controller, the node group
+  operator. Creates, scales and deletes the cluster's node groups from the
+  Nodegroup resources the CD repo holds (<cluster>/nodepools/render/), and the
+  workload identity links (PodIdentityAssociation) and SSO access entries
+  (AccessEntry) the GUI writes, in the nodepools namespace and nowhere else. A
+  wrapper around the upstream chart that narrows it to those three kinds in
+  that one namespace.
+type: application
+# The wrapper's own version. Bumped when anything in this folder changes,
+# including the dependency below.
+version: 0.2.0
+# The controller version the pinned upstream chart ships.
+appVersion: "1.24.3"
+dependencies:
+  # Pinned exactly: the newest release at least two weeks old when pinned
+  # (1.24.3, 14 Oct 2026; 1.25.0 and 1.26.0 were 11 days old). Not in the
+  # 2026Q3 kmcore release -- new with node pools from the CD repo. Renovate
+  # proposes bumps; nothing floats. A bump also moves the CRDs (base/crds.yaml).
+  - name: eks-chart
+    alias: ack
+    version: 1.24.3
+    repository: oci://public.ecr.aws/aws-controllers-k8s

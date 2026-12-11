@@ -1,0 +1,51 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Vendor defaults for cert-manager, the first layer above the upstream chart's
+# own.
+#
+# Layering, last wins (see render-component):
+#   upstream chart defaults
+#   -> this file
+#   -> the client's values.<environment>.yaml and values.<cluster>.yaml (in
+#      this folder of their core-stack repo; never shipped or overwritten)
+#   -> global.gom.* set by the workflow from its inputs
+#
+# Release cert-manager in cert-manager, as the upstream docs install it. Here
+# for Azure Service Operator: its webhooks' serving certificates are
+# cert-manager Certificates from a self-signed Issuer in its own namespace.
+# Nothing here issues from Let's Encrypt.
+
+# Set by the workflow on every render.
+global:
+  gom:
+    cloud: ""        # azure; anything else stops the render
+    cluster: ""      # cluster name, as in the env map
+
+cert-manager:
+  # The CRDs are rendered with the chart and split out by the render
+  # (base/crds.yaml), which the workflow applies -- never Argo CD -- with the
+  # backup and storage-version migration every component's CRDs get. keep:
+  # removing the component must never delete every Certificate on the cluster.
+  crds:
+    enabled: true
+    keep: true
+
+  # A Helm hook job that only waits for the webhook to answer. The workflow
+  # waits for the Application to be Healthy instead, and a hook job is one
+  # more thing for Argo CD to run on every sync.
+  startupapicheck:
+    enabled: false
+
+  # On the system pool with the other add-ons: Azure Service Operator's
+  # webhooks, and so every node pool change, depend on these certificates.
+  tolerations:
+    - key: CriticalAddonsOnly
+      operator: Exists
+  webhook:
+    tolerations:
+      - key: CriticalAddonsOnly
+        operator: Exists
+  cainjector:
+    tolerations:
+      - key: CriticalAddonsOnly
+        operator: Exists

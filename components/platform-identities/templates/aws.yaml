@@ -1,0 +1,93 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+EKS: one role and one Pod Identity association per platform component.
+The role is EKSManager-plat-<cluster>-<component>, under
+EKSManagerPlatformBoundary (the account StackSet), with the policy Terraform's
+1-cluster gave it before (ported as it was). deletion-policy retain: removing
+this release never deletes a role a running component needs.
+*/ -}}
+{{- $g := .Values.global.gom -}}
+{{- if eq $g.cloud "aws" -}}
+{{- $r := .Values.resolved -}}
+{{- $acct := $r.accountId -}}
+{{- $region := $g.aws.region -}}
+{{- $cluster := $g.cluster -}}
+{{- $trust := dict "Version" "2012-10-17" "Statement" (list (dict
+      "Effect" "Allow"
+      "Principal" (dict "Service" "pods.eks.amazonaws.com")
+      "Action" (list "sts:AssumeRole" "sts:TagSession")
+      "Condition" (dict
+        "StringEquals" (dict "aws:SourceAccount" $acct)
+        "ArnLike" (dict "aws:SourceArn" (list
+          (printf "arn:aws:eks:%s:%s:podidentityassociation/%s/*" $region $acct $cluster)
+          (printf "arn:aws:eks:%s:%s:cluster/%s" $region $acct $cluster)))))) -}}
+{{- $policies := dict
+      "autoscaler" (dict "Version" "2012-10-17" "Statement" (list (dict
+        "Effect" "Allow"
+        "Action" (list
+          "autoscaling:DescribeAutoScalingGroups"
+          "autoscaling:DescribeAutoScalingInstances"
+          "autoscaling:DescribeLaunchConfigurations"
+          "autoscaling:DescribeScalingActivities"
+          "autoscaling:DescribeTags"
+          "ec2:DescribeInstanceTypes"
+          "ec2:DescribeLaunchTemplateVersions"
+          "ec2:DescribeImages"
+          "eks:DescribeNodegroup"
+          "autoscaling:SetDesiredCapacity"
+          "autoscaling:TerminateInstanceInAutoScalingGroup")
+        "Resource" "*")))
+      "lbc" (.Files.Get "files/aws-lbc.json" | fromJson)
+      "eso" (dict "Version" "2012-10-17" "Statement" (list (dict
+        "Effect" "Allow"
+        "Action" (list "sts:AssumeRole" "sts:TagSession")
+        "Resource" $r.secretsRoleArn))) -}}
+{{- range $comp, $c := .Values.components.aws }}
+{{- $roleName := printf "EKSManager-plat-%s-%s" $cluster $comp }}
+{{- if gt (len $roleName) 64 }}
+{{- fail (printf "role name %s is longer than IAM's 64 characters: the cluster name is too long for platform_identities" $roleName) }}
+{{- end }}
+---
+apiVersion: iam.services.k8s.aws/v1alpha1
+kind: Role
+metadata:
+  name: platform-{{ $comp }}
+  namespace: nodepools
+  labels:
+    app.kubernetes.io/managed-by: gitops-manager
+    gitopsmanager.io/platform-identity: {{ $comp }}
+  annotations:
+    services.k8s.aws/deletion-policy: retain
+spec:
+  name: {{ $roleName }}
+  description: {{ printf "GitOps Manager platform: %s/%s on %s" $c.namespace $c.serviceAccount $cluster | quote }}
+  permissionsBoundary: {{ printf "arn:aws:iam::%s:policy/EKSManagerPlatformBoundary" $acct }}
+  assumeRolePolicyDocument: {{ toJson $trust | quote }}
+  inlinePolicies:
+    gitops-manager: {{ toJson (get $policies $comp) | quote }}
+  tags:
+    - key: EKSManager
+      value: Managed
+    - key: gitopsmanager.io/cluster
+      value: {{ $cluster | quote }}
+---
+apiVersion: eks.services.k8s.aws/v1alpha1
+kind: PodIdentityAssociation
+metadata:
+  name: platform-{{ $comp }}
+  namespace: nodepools
+  labels:
+    app.kubernetes.io/managed-by: gitops-manager
+    gitopsmanager.io/platform-identity: {{ $comp }}
+  annotations:
+    services.k8s.aws/deletion-policy: retain
+spec:
+  clusterName: {{ $cluster }}
+  namespace: {{ $c.namespace }}
+  serviceAccount: {{ $c.serviceAccount }}
+  roleRef:
+    from:
+      name: platform-{{ $comp }}
+{{- end }}
+{{- end }}

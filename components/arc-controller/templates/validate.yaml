@@ -1,0 +1,19 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+Renders nothing. Stops the render, before anything is committed, when the
+release or namespace would rename the controller: its Deployment selector
+carries the release name, and every runner scale set binds its manager role to
+the service account arc-gha-rs-controller in arc-system.
+*/ -}}
+{{- $g := .Values.global.gom -}}
+{{- if not (has $g.cloud (list "aws" "azure" "gcp")) -}}
+{{- fail (printf "global.gom.cloud must be aws, azure or gcp, got %q" $g.cloud) -}}
+{{- end -}}
+{{- $_ := required "global.gom.cluster is required" $g.cluster -}}
+{{- if ne .Release.Name "arc" -}}
+{{- fail (printf "the ARC controller must be release \"arc\" (names arc-gha-rs-controller, selector instance=arc), got %q" .Release.Name) -}}
+{{- end -}}
+{{- if ne .Release.Namespace "arc-system" -}}
+{{- fail (printf "the ARC controller must be in arc-system, where the runner scale sets look for it, got %q" .Release.Namespace) -}}
+{{- end -}}

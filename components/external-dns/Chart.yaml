@@ -1,0 +1,22 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v2
+name: external-dns
+description: >
+  GitOps Manager core stack: ExternalDNS, writing the cluster's ingress and
+  load balancer addresses into its own private zone. A wrapper around the
+  upstream chart that adds the service account (with the cloud identity) and,
+  on Azure, the provider config, and sets the vendor defaults.
+type: application
+# The wrapper's own version. Bumped when anything in this folder changes,
+# including the dependency below.
+version: 0.1.0
+# The ExternalDNS version the pinned upstream chart ships: the 2026Q3 release's.
+appVersion: "v0.22.0"
+dependencies:
+  # Pinned exactly, to the chart whose app version is the one the 2026Q3
+  # release ships (kmcore: external-dns v0.22.0, chart 1.22.0). Renovate
+  # proposes bumps; nothing floats.
+  - name: external-dns
+    version: 1.22.0
+    repository: https://kubernetes-sigs.github.io/external-dns/

@@ -1,0 +1,25 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v2
+name: azure-service-operator
+description: >
+  GitOps Manager core stack, AKS only: Azure Service Operator v2, the node
+  pool operator. Creates, scales and deletes the cluster's agent pools from
+  the ManagedClustersAgentPool resources the CD repo holds
+  (<cluster>/nodepools/render/), in the nodepools namespace and nowhere else.
+  A wrapper around the upstream chart that narrows it to AKS agent pools in
+  that one namespace, signed in through workload identity.
+type: application
+# The wrapper's own version. Bumped when anything in this folder changes,
+# including the dependency below.
+version: 0.3.0
+# The ASO version the pinned upstream chart ships.
+appVersion: "v2.21.1"
+dependencies:
+  # Pinned exactly: the newest release at least two weeks old when pinned
+  # (2.21.1, 10 Sep 2026; 2.22.0 was 4 days old). Renovate proposes bumps;
+  # nothing floats. Needs cert-manager (its webhooks' certificates).
+  - name: azure-service-operator
+    alias: aso
+    version: 2.21.1
+    repository: https://raw.githubusercontent.com/Azure/azure-service-operator/main/v2/charts

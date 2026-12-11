@@ -1,0 +1,30 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+Renders nothing. Stops the render, before anything is committed, when the
+controller would run anywhere but EKS, under another name than the Pod
+Identity association expects, or reconcile more than IAM roles in the
+nodepools namespace.
+*/ -}}
+{{- $g := .Values.global.gom -}}
+{{- if ne $g.cloud "aws" -}}
+{{- fail (printf "the ACK iam-controller is for EKS only (global.gom.cloud aws), got %q" $g.cloud) -}}
+{{- end -}}
+{{- $_ := required "global.gom.cluster is required" $g.cluster -}}
+{{- $_ := required "global.gom.aws.region is required" $g.aws.region -}}
+{{- if ne .Release.Namespace "ack-system" -}}
+{{- fail (printf "the ACK iam-controller installs into ack-system, got %q: its Pod Identity association is for ack-system/ack-iam-controller" .Release.Namespace) -}}
+{{- end -}}
+{{- $a := .Values.ack -}}
+{{- if ne $a.serviceAccount.name "ack-iam-controller" -}}
+{{- fail "ack.serviceAccount.name must stay ack-iam-controller: the Pod Identity association names it" -}}
+{{- end -}}
+{{- if or (ne $a.installScope "namespace") (ne $a.watchNamespace "nodepools") -}}
+{{- fail "ack.installScope must stay namespace and ack.watchNamespace nodepools: the controller acts only on the files the GUI writes" -}}
+{{- end -}}
+{{- if ne (toJson $a.reconcile.resources) (toJson (list "Role")) -}}
+{{- fail "ack.reconcile.resources must stay [Role]: its role can make workload roles and nothing else" -}}
+{{- end -}}
+{{- if ne $a.deletionPolicy "retain" -}}
+{{- fail "ack.deletionPolicy must stay retain: a role is deleted only when its file asks" -}}
+{{- end -}}

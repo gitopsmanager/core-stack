@@ -1,0 +1,201 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Azure Service Operator v2 on one cluster: the node pool operator, which
+# creates, scales and deletes agent pools from the ManagedClustersAgentPool
+# resources in the nodepools namespace (the CD repo's
+# <cluster>/nodepools/render/).
+#
+# AKS only. The cloud input is kept so a caller passing aws fails at the
+# render, before anything is committed.
+#
+# Before this, on the cluster: Argo CD and its infra project, cert-manager
+# (cert-manager.yml), and the workload identity <cluster>-aso with its
+# federated credential for azureserviceoperator-system/azureserviceoperator-default
+# (aksmanager-bootstrap's bootstrap-cluster-identities.yml), which also writes its
+# client ID to the vault as <cluster>-aso-client-id. Without that entry the
+# operator's settings Secret isn't made, and the install times out.
+name: azure-service-operator
+
+on:
+  workflow_call:
+    inputs:
+      runs_on:
+        type: string
+        required: true
+      core_stack_ref:
+        description: Tag or commit of this repo to install from. Pin it.
+        type: string
+        required: true
+      core_stack_repo:
+        description: owner/name of this repo.
+        type: string
+        required: true
+      cloud:
+        description: azure (aws stops the render)
+        type: string
+        required: true
+      environment:
+        type: string
+        required: true
+      cluster:
+        type: string
+        required: true
+      aso_client_id:
+        description: Not used. The client ID comes from the vault; kept so stack files that record it still resolve.
+        type: string
+        required: false
+        default: ""
+      # AWS (unused; kept so every component takes the same inputs)
+      aws_region:
+        type: string
+        required: false
+        default: ""
+      aws_auth:
+        type: string
+        required: false
+        default: ambient
+      aws_role_arn:
+        type: string
+        required: false
+        default: ""
+      # Azure
+      azure_auth:
+        type: string
+        required: false
+        default: identity
+      azure_client_id:
+        type: string
+        required: false
+        default: ""
+      azure_tenant_id:
+        type: string
+        required: false
+        default: ""
+      azure_subscription_id:
+        type: string
+        required: false
+        default: ""
+      azure_resource_group:
+        type: string
+        required: false
+        default: ""
+      gcp_auth:
+        description: "Google Cloud. ambient: the runner's own service account (GitOps Manager's runners). oidc: Workload Identity Federation from GitHub (gcp_workload_identity_provider, gcp_service_account)."
+        type: string
+        required: false
+        default: ambient
+      gcp_project:
+        description: Google Cloud. The cluster's project.
+        type: string
+        required: false
+        default: ""
+      gcp_location:
+        description: Google Cloud. The cluster's location (region or zone).
+        type: string
+        required: false
+        default: ""
+      gcp_workload_identity_provider:
+        description: Google Cloud. With gcp_auth=oidc, the Workload Identity provider (projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>).
+        type: string
+        required: false
+        default: ""
+      gcp_service_account:
+        description: Google Cloud. With gcp_auth=oidc, the service account to act as.
+        type: string
+        required: false
+        default: ""
+      # CD repo
+      cd_repo:
+        type: string
+        required: true
+      cd_branch:
+        type: string
+        required: false
+        default: main
+      cd_app_client_id:
+        type: string
+        required: false
+        default: ""
+      rollback_on_failure:
+        type: boolean
+        required: false
+        default: true
+      render_only:
+        description: Render, upload the folder as an artifact, and stop (install-component's render_only).
+        type: boolean
+        required: false
+        default: false
+      client_ref:
+        description: Optional, the commit the client's own files are read from (install-component's client_ref).
+        type: string
+        required: false
+        default: ""
+      requested_by:
+        type: string
+        required: false
+        default: ""
+      request_id:
+        type: string
+        required: false
+        default: ""
+    secrets:
+      cd_app_private_key:
+        required: false
+    outputs:
+      commit_sha:
+        value: ${{ jobs.azure-service-operator.outputs.commit_sha }}
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  azure-service-operator:
+    uses: ./.github/workflows/install-component.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      component: azure-service-operator
+      namespace: azureserviceoperator-system
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      # Empty lines (unset options) are skipped by the render.
+      set_values: |
+        global.gom.cloud=${{ inputs.cloud }}
+        global.gom.cluster=${{ inputs.cluster }}
+        aso.azureTenantID=${{ inputs.azure_tenant_id }}
+        aso.azureSubscriptionID=${{ inputs.azure_subscription_id }}
+      # What cert-manager's cainjector writes on the cluster: the CA in the
+      # webhook configurations, which the render leaves empty.
+      ignore_differences: >-
+        [
+          {"group": "admissionregistration.k8s.io", "kind": "ValidatingWebhookConfiguration",
+           "jqPathExpressions": [".webhooks[]?.clientConfig.caBundle"]},
+          {"group": "admissionregistration.k8s.io", "kind": "MutatingWebhookConfiguration",
+           "jqPathExpressions": [".webhooks[]?.clientConfig.caBundle"]}
+        ]
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+      render_only: ${{ inputs.render_only }}
+      client_ref: ${{ inputs.client_ref }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}

@@ -1,0 +1,40 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+Renders nothing. Stops the render, before anything is committed, when a value
+the cloud needs is missing. An external-dns with no owner id, no zone or no
+identity starts cleanly and then writes nothing, or writes to the wrong zone.
+*/ -}}
+{{- $g := .Values.global.gom -}}
+{{- if not (has $g.cloud (list "aws" "azure" "gcp")) -}}
+{{- fail (printf "global.gom.cloud must be aws, azure or gcp, got %q" $g.cloud) -}}
+{{- end -}}
+{{- $_ := required "global.gom.cluster is required: it is the TXT owner id" $g.cluster -}}
+{{- $_ := required "global.gom.dnsZone is required: external-dns is scoped to the cluster's zone" $g.dnsZone -}}
+{{- if eq $g.cloud "aws" -}}
+{{- if not (has $g.aws.identity (list "podIdentity" "irsa")) -}}
+{{- fail (printf "global.gom.aws.identity must be podIdentity or irsa, got %q" $g.aws.identity) -}}
+{{- end -}}
+{{- if eq $g.aws.identity "irsa" -}}
+{{- $_ := required "global.gom.aws.externalDnsRoleArn is required with identity irsa: roles.external_dns from hosted-zones.json" $g.aws.externalDnsRoleArn -}}
+{{- end -}}
+{{- end -}}
+{{- if eq $g.cloud "azure" -}}
+{{- $_ := required "global.gom.azure.tenantId is required on Azure" $g.azure.tenantId -}}
+{{- $_ := required "global.gom.azure.subscriptionId is required on Azure: the DNS zone's subscription" $g.azure.subscriptionId -}}
+{{- $_ := required "global.gom.azure.dnsZoneResourceGroup is required on Azure: the DNS zone's resource group" $g.azure.dnsZoneResourceGroup -}}
+{{- $_ := required "global.gom.azure.externalDnsClientId is required on Azure: the workload identity for kube-system/external-dns" $g.azure.externalDnsClientId -}}
+{{- if not (has $g.azure.dnsZoneType (list "private" "public")) -}}
+{{- fail (printf "global.gom.azure.dnsZoneType must be private or public, got %q" $g.azure.dnsZoneType) -}}
+{{- end -}}
+{{- $filters := index .Values "external-dns" "domainFilters" | default list -}}
+{{- if and (eq $g.azure.dnsZoneType "private") (not (has $g.dnsZone $filters)) -}}
+{{- fail (printf "A private Azure zone needs external-dns.domainFilters to include %q (the workflow sets it)" $g.dnsZone) -}}
+{{- end -}}
+{{- end -}}
+{{- if eq $g.cloud "gcp" -}}
+{{- $_ := required "global.gom.gcp.dnsProject is required on Google Cloud: the Cloud DNS zone's project" $g.gcp.dnsProject -}}
+{{- if not (has $g.gcp.dnsZoneVisibility (list "private" "public")) -}}
+{{- fail (printf "global.gom.gcp.dnsZoneVisibility must be private or public, got %q" $g.gcp.dnsZoneVisibility) -}}
+{{- end -}}
+{{- end -}}

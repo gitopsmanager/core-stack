@@ -1,0 +1,20 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+Renders nothing. Stops the render, before anything is committed, when the
+cloud is not AWS or a value the autoscaler needs is missing. Without the
+cluster name it discovers no node groups and silently never scales; without
+the region it falls back to instance metadata, which pods cannot reach.
+*/ -}}
+{{- $g := .Values.global.gom -}}
+{{- if ne $g.cloud "aws" -}}
+{{- fail (printf "cluster-autoscaler is AWS only (AKS uses its built-in autoscaler), got global.gom.cloud %q" $g.cloud) -}}
+{{- end -}}
+{{- $_ := required "global.gom.cluster is required: it names the node group tags" $g.cluster -}}
+{{- $_ := required "global.gom.aws.region is required: the autoscaler must not read instance metadata" $g.aws.region -}}
+{{- if not (has $g.aws.identity (list "podIdentity" "irsa")) -}}
+{{- fail (printf "global.gom.aws.identity must be podIdentity or irsa, got %q" $g.aws.identity) -}}
+{{- end -}}
+{{- if eq $g.aws.identity "irsa" -}}
+{{- $_ := required "global.gom.aws.clusterAutoscalerRoleArn is required with identity irsa" $g.aws.clusterAutoscalerRoleArn -}}
+{{- end -}}

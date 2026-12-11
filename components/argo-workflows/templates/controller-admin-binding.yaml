@@ -1,0 +1,23 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- if .Values.controllerAdminBinding.enabled }}
+# The controller's service account on the aggregated admin role for
+# argoproj.io, as the kustomize install granted it
+# (argo-aggregate-to-admin-binding). A new name: that binding's roleRef points
+# at the agent's argo-aggregate-to-admin role, and a roleRef cannot be changed
+# in place. The agent's binding and role are left for removal by hand.
+{{- $aw := index .Values "argo-workflows" }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "gom-argo-workflows.fullname" . }}-controller-admin
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  # The chart's aggregated admin role (createAggregateRoles).
+  name: {{ include "gom-argo-workflows.fullname" . }}-admin
+subjects:
+  - kind: ServiceAccount
+    name: {{ required "argo-workflows.controller.serviceAccount.name is required" $aw.controller.serviceAccount.name }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

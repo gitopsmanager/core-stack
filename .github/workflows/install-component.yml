@@ -1,0 +1,590 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Install or update one core stack component on one cluster.
+#
+#   render the wrapper chart with its layered values into the component's CD
+#     repo folder, infra/<cluster>/<namespace>/<release>/ (render-component)
+#   -> apply its CRDs (crd-apply): never Argo CD's, so no sync or rollback
+#      changes or deletes one
+#   -> commit the folder to the CD repo
+#   -> create or update the component's Argo CD Application, on the folder's
+#      overlays/<environment>
+#   -> wait for Synced at that commit and Healthy
+#   -> on failure, put the previous folder back and wait for that
+#
+# render_only stops after the render and uploads the folder as an artifact,
+# changing nothing: for a caller that needs to see the CRDs before they are
+# applied (the subscription's upgrade takes its backup from them).
+#
+# Reusable: called by a component's own workflow (traefik.yml and so on),
+# which works out the component-specific values. Runs on the core stack's
+# workflow runners.
+#
+# Assumes Argo CD is installed, its `infra` project exists and it can read the
+# CD repo: Terraform installs it with the cluster (eksmanager-bootstrap
+# terraform/create-cluster). Every component but external-secrets also assumes the
+# External Secrets Operator and its ClusterSecretStore cloud-secret-store,
+# which external-secrets.yml installs first.
+name: install-component
+
+on:
+  workflow_call:
+    inputs:
+      runs_on:
+        description: >
+          Runner label. On CodeBuild, the caller builds the per-run label,
+          e.g. codebuild-<project>-<run_id>-<run_attempt>.
+        type: string
+        required: true
+      core_stack_repo:
+        description: owner/name of this repo, where the component charts are.
+        type: string
+        required: true
+      core_stack_ref:
+        description: >
+          Tag or commit of core_stack_repo. Pin it: it is the component's
+          version. A reusable workflow cannot see its own ref, hence the input.
+        type: string
+        required: true
+      component:
+        description: Folder under components/, e.g. traefik.
+        type: string
+        required: true
+      client_ref:
+        description: >
+          Optional: a commit of core_stack_repo where the client's own files
+          are read from (values.<x>.yaml, patches/patch.<x>.yaml): their main
+          branch. core_stack_ref is a release tag, which never contains them.
+          Empty: core_stack_ref has them too.
+        type: string
+        required: false
+        default: ""
+      release:
+        description: Helm release and Argo CD Application name. Defaults to the component.
+        type: string
+        required: false
+        default: ""
+      display_suffix:
+        description: Optional. Added to the job's name in the run's list of jobs, to tell two passes of one release apart, e.g. " (web UI routes)".
+        type: string
+        required: false
+        default: ""
+      namespace:
+        description: Namespace the component installs into.
+        type: string
+        required: true
+      cloud:
+        description: aws | azure | gcp
+        type: string
+        required: true
+      environment:
+        description: Environment, as in the env map.
+        type: string
+        required: true
+      cluster:
+        description: Cluster name.
+        type: string
+        required: true
+      set_values:
+        description: One key=value per line, applied last. The caller's global.gom.* values.
+        type: string
+        required: false
+        default: ""
+      set_typed_values:
+        description: >
+          One key=value per line, passed with --set so numbers and booleans keep
+          their type (runner counts, enabled switches). Applied after set_values.
+        type: string
+        required: false
+        default: ""
+      set_base64_values:
+        description: >
+          A JSON object of key -> string. Each value is base64-encoded and
+          passed with --set-string, last. For values that span lines (a PEM),
+          which the line-based inputs cannot carry.
+        type: string
+        required: false
+        default: ""
+      ignore_differences:
+        description: >
+          A JSON array of Argo CD ignoreDifferences entries for the component's
+          Application, for fields something on the cluster rewrites (a webhook
+          caBundle an operator injects). Empty for none.
+        type: string
+        required: false
+        default: ""
+      # Cloud access
+      aws_region:
+        type: string
+        required: false
+        default: ""
+      aws_auth:
+        description: ambient (runner's role) | oidc
+        type: string
+        required: false
+        default: ambient
+      aws_role_arn:
+        type: string
+        required: false
+        default: ""
+      azure_auth:
+        description: identity (runner's managed identity) | oidc
+        type: string
+        required: false
+        default: identity
+      azure_client_id:
+        type: string
+        required: false
+        default: ""
+      azure_tenant_id:
+        type: string
+        required: false
+        default: ""
+      azure_subscription_id:
+        type: string
+        required: false
+        default: ""
+      azure_resource_group:
+        type: string
+        required: false
+        default: ""
+      gcp_auth:
+        description: "Google Cloud. ambient: the runner's own service account (GitOps Manager's runners). oidc: Workload Identity Federation from GitHub (gcp_workload_identity_provider, gcp_service_account)."
+        type: string
+        required: false
+        default: ambient
+      gcp_project:
+        description: Google Cloud. The cluster's project.
+        type: string
+        required: false
+        default: ""
+      gcp_location:
+        description: Google Cloud. The cluster's location (region or zone).
+        type: string
+        required: false
+        default: ""
+      gcp_workload_identity_provider:
+        description: Google Cloud. With gcp_auth=oidc, the Workload Identity provider (projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>).
+        type: string
+        required: false
+        default: ""
+      gcp_service_account:
+        description: Google Cloud. With gcp_auth=oidc, the service account to act as.
+        type: string
+        required: false
+        default: ""
+      # CD repo
+      cd_repo:
+        description: owner/name of the CD repo.
+        type: string
+        required: true
+      cd_branch:
+        type: string
+        required: false
+        default: main
+      cd_repo_url:
+        description: The CD repo's URL as Argo CD knows it. Defaults to https://github.com/<cd_repo>.git.
+        type: string
+        required: false
+        default: ""
+      cd_dir:
+        description: >
+          The component's folder in the CD repo, when not
+          infra/<cluster>/<namespace>/<release>/ (nodepools:
+          <cluster>/nodepools/render, beside the cluster's own files).
+        type: string
+        required: false
+        default: ""
+      cd_old_dir:
+        description: >
+          A folder the component used to be rendered into: removed in the same
+          commit, so the Application's move leaves nothing behind. Empty for none.
+        type: string
+        required: false
+        default: ""
+      cd_app_client_id:
+        description: Client ID (Iv...) of the GitHub App that pushes to the CD repo.
+        type: string
+        required: false
+        default: ""
+      pre_render:
+        description: >
+          A script in core-stack to run after cluster sign-in and before the
+          render, e.g. components/eck-stack/pre-render.py. It may change the
+          staged copies of the values (committed with the render) and may fail
+          the run. Empty for none.
+        type: string
+        required: false
+        default: ""
+      render_only:
+        description: >
+          Render, upload the folder as the artifact render-<release>, and stop:
+          nothing is applied, committed or synced.
+        type: boolean
+        required: false
+        default: false
+      # Argo CD
+      argocd_namespace:
+        type: string
+        required: false
+        default: argocd
+      argocd_project:
+        type: string
+        required: false
+        default: infra
+      sync_timeout_seconds:
+        type: string
+        required: false
+        default: "600"
+      job_timeout_minutes:
+        description: The install job's limit. Long only for what the cloud builds while the sync waits (node pools).
+        type: number
+        required: false
+        default: 45
+      rollback_on_failure:
+        description: Put the previous render back when the sync or health check fails.
+        type: boolean
+        required: false
+        default: true
+      # Audit
+      requested_by:
+        description: The GUI user, or whoever started it. Shown in the summary.
+        type: string
+        required: false
+        default: ""
+      request_id:
+        type: string
+        required: false
+        default: ""
+    secrets:
+      cd_app_private_key:
+        description: Private key of the GitHub App in cd_app_client_id.
+        required: false
+    outputs:
+      commit_sha:
+        description: The CD repo commit that was synced.
+        value: ${{ jobs.install.outputs.commit_sha }}
+
+permissions:
+  contents: read
+  id-token: write   # only used with aws_auth/azure_auth = oidc
+
+jobs:
+  install:
+    # Shown in the run's list of jobs, which prints only this last part of
+    # the job's path: the release, not "install" once per component.
+    name: ${{ inputs.release != '' && inputs.release || inputs.component }}${{ inputs.display_suffix }}
+    runs-on: ${{ inputs.runs_on }}
+    timeout-minutes: ${{ inputs.job_timeout_minutes }}
+    outputs:
+      commit_sha: ${{ steps.commit.outputs.commit_sha }}
+    env:
+      RELEASE: ${{ inputs.release != '' && inputs.release || inputs.component }}
+    steps:
+      - name: Plan
+        id: plan
+        shell: bash
+        env:
+          CD_REPO: ${{ inputs.cd_repo }}
+          CD_DIR: ${{ inputs.cd_dir }}
+          CD_OLD_DIR: ${{ inputs.cd_old_dir }}
+        run: |
+          set -euo pipefail
+          case "$CD_REPO" in */*) ;; *) echo "::error::cd_repo must be owner/name, got '$CD_REPO'"; exit 1 ;; esac
+          echo "cd_owner=${CD_REPO%%/*}" >> "$GITHUB_OUTPUT"
+          echo "cd_name=${CD_REPO#*/}" >> "$GITHUB_OUTPUT"
+          # The component's folder in the CD repo, and the overlay in it that
+          # Argo CD reads. Values and patches are the client's core-stack repo's
+          # (components/<component>/); the folder holds copies of what was used.
+          dir="infra/${{ inputs.cluster }}/${{ inputs.namespace }}/$RELEASE"
+          if [ -n "$CD_DIR" ]; then
+            [[ "$CD_DIR" =~ ^[A-Za-z0-9._/-]+$ && "$CD_DIR" != *..* ]] || { echo "::error::cd_dir '$CD_DIR' is not a folder name"; exit 1; }
+            dir="$CD_DIR"
+          fi
+          if [ -n "$CD_OLD_DIR" ]; then
+            [[ "$CD_OLD_DIR" =~ ^[A-Za-z0-9._/-]+$ && "$CD_OLD_DIR" != *..* && "$CD_OLD_DIR" != "$dir" ]] || { echo "::error::cd_old_dir '$CD_OLD_DIR' is not a folder name"; exit 1; }
+          fi
+          echo "OLD_DIR=$CD_OLD_DIR" >> "$GITHUB_ENV"
+          path="$dir/overlays/${{ inputs.environment }}"
+          echo "APP_DIR=$dir" >> "$GITHUB_ENV"
+          echo "APP_PATH=$path" >> "$GITHUB_ENV"
+          {
+            echo "### ${{ inputs.component }} on ${{ inputs.cluster }} (${{ inputs.cloud }}, ${{ inputs.environment }})"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Component | \`${{ inputs.core_stack_repo }}@${{ inputs.core_stack_ref }}\` components/${{ inputs.component }} |"
+            echo "| CD folder | \`${{ inputs.cd_repo }}\` $dir |"
+            echo "| Requested by | ${{ inputs.requested_by }} ${{ inputs.request_id }} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check out the core stack
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.core_stack_repo }}
+          ref: ${{ inputs.core_stack_ref }}
+          path: core-stack
+          persist-credentials: false
+
+      # The client's own files: theirs, on their main branch (client_ref).
+      - name: Check out the client's files
+        if: inputs.client_ref != ''
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.core_stack_repo }}
+          ref: ${{ inputs.client_ref }}
+          path: core-stack-client
+          sparse-checkout: |
+            components/${{ inputs.component }}
+          persist-credentials: false
+
+      # The CD repo is written as the CD App (cd_app_client_id, secret
+      # cd_app_private_key): a token for the CD repo alone.
+      - name: Check how to reach the CD repo
+        env:
+          HAS_CLIENT: ${{ inputs.cd_app_client_id != '' }}
+          HAS_KEY: ${{ secrets.cd_app_private_key != '' }}
+        run: |
+          [ "$HAS_CLIENT" = true ] && [ "$HAS_KEY" = true ] || { echo "::error::The CD repo is written as the CD App: cd_app_client_id and the secret cd_app_private_key are required"; exit 1; }
+
+      - name: Token for the CD repo
+        id: cd-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ inputs.cd_app_client_id }}
+          private-key: ${{ secrets.cd_app_private_key }}
+          owner: ${{ steps.plan.outputs.cd_owner }}
+          repositories: ${{ steps.plan.outputs.cd_name }}
+
+      - name: Check out the CD repo
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.cd_repo }}
+          ref: ${{ inputs.cd_branch }}
+          token: ${{ steps.cd-token.outputs.token }}
+          path: cd
+          # Enough history to find the previous render for a rollback.
+          fetch-depth: 50
+
+      - name: Cloud login
+        uses: ./core-stack/.github/actions/cloud-login
+        with:
+          cloud: ${{ inputs.cloud }}
+          aws_region: ${{ inputs.aws_region }}
+          aws_auth: ${{ inputs.aws_auth }}
+          aws_role_arn: ${{ inputs.aws_role_arn }}
+          azure_auth: ${{ inputs.azure_auth }}
+          azure_client_id: ${{ inputs.azure_client_id }}
+          azure_tenant_id: ${{ inputs.azure_tenant_id }}
+          azure_subscription_id: ${{ inputs.azure_subscription_id }}
+          gcp_auth: ${{ inputs.gcp_auth }}
+          gcp_project: ${{ inputs.gcp_project }}
+          gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+          gcp_service_account: ${{ inputs.gcp_service_account }}
+
+      - name: Kube context
+        uses: ./core-stack/.github/actions/kube-context
+        with:
+          cloud: ${{ inputs.cloud }}
+          cluster: ${{ inputs.cluster }}
+          aws_region: ${{ inputs.aws_region }}
+          azure_resource_group: ${{ inputs.azure_resource_group }}
+          gcp_project: ${{ inputs.gcp_project }}
+          gcp_location: ${{ inputs.gcp_location }}
+
+      - name: Render
+        id: render
+        uses: ./core-stack/.github/actions/render-component
+        with:
+          chart_dir: core-stack/components/${{ inputs.component }}
+          client_chart_dir: ${{ inputs.client_ref != '' && format('core-stack-client/components/{0}', inputs.component) || '' }}
+          component: ${{ inputs.component }}
+          release: ${{ env.RELEASE }}
+          namespace: ${{ inputs.namespace }}
+          cloud: ${{ inputs.cloud }}
+          environment: ${{ inputs.environment }}
+          cluster: ${{ inputs.cluster }}
+          pre_render: ${{ inputs.pre_render != '' && format('core-stack/{0}', inputs.pre_render) || '' }}
+          set_values: ${{ inputs.set_values }}
+          set_typed_values: ${{ inputs.set_typed_values }}
+          set_base64_values: ${{ inputs.set_base64_values }}
+          output_dir: cd/${{ env.APP_DIR }}
+          app_path: ${{ env.APP_PATH }}
+          cd_repo_url: ${{ inputs.cd_repo_url != '' && inputs.cd_repo_url || format('https://github.com/{0}.git', inputs.cd_repo) }}
+          core_stack_repo: ${{ inputs.core_stack_repo }}
+          core_stack_ref: ${{ inputs.core_stack_ref }}
+
+      - name: Upload the render
+        if: inputs.render_only
+        uses: actions/upload-artifact@v7
+        with:
+          name: render-${{ env.RELEASE }}
+          path: cd/${{ env.APP_DIR }}
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Apply CRDs
+        if: ${{ !inputs.render_only }}
+        uses: ./core-stack/.github/actions/crd-apply
+        with:
+          crds_file: ${{ steps.render.outputs.crds_file }}
+
+      # The folder it was rendered into before (cd_old_dir), gone in the same
+      # commit: the Application moves to the new folder with the same objects,
+      # so nothing is pruned.
+      - name: Remove the old folder
+        id: old
+        if: ${{ !inputs.render_only && inputs.cd_old_dir != '' }}
+        shell: bash
+        run: |
+          # Only a folder the repo has: git add of a path it never had fails.
+          if git -C cd cat-file -e "HEAD:$OLD_DIR" 2>/dev/null; then
+            rm -rf "cd/$OLD_DIR"
+            echo "removed=$OLD_DIR" >> "$GITHUB_OUTPUT"
+            echo "Moved from $OLD_DIR to $APP_DIR"
+          fi
+
+      - name: Commit to the CD repo
+        id: commit
+        if: ${{ !inputs.render_only }}
+        uses: ./core-stack/.github/actions/cd-commit
+        with:
+          repo_dir: cd
+          repo: ${{ inputs.cd_repo }}
+          token: ${{ steps.cd-token.outputs.token }}
+          path: ${{ env.APP_DIR }}
+          extra_paths: ${{ steps.old.outputs.removed }}
+          branch: ${{ inputs.cd_branch }}
+          message: >-
+            ${{ env.RELEASE }} on ${{ inputs.cluster }}: components/${{ inputs.component }}@${{ inputs.core_stack_ref }}
+            ${{ inputs.requested_by != '' && format('(requested by {0})', inputs.requested_by) || '' }}
+            ${{ steps.render.outputs.note != '' && format('-- {0}', steps.render.outputs.note) || '' }}
+
+      # The core-stack ref the Application was installed from before this run,
+      # so a rollback puts that back on it, not a blank: check-upgrade compares
+      # it with the ref a whole-stack run is about to install. Empty on a first
+      # install, which has nothing to roll back to.
+      - name: Record the installed ref
+        id: installed
+        if: ${{ !inputs.render_only }}
+        shell: bash
+        env:
+          ARGO_NS: ${{ inputs.argocd_namespace }}
+        run: |
+          set -euo pipefail
+          ref=$(kubectl -n "$ARGO_NS" get application "$RELEASE" \
+            -o jsonpath='{.metadata.annotations.core-stack\.gitopsmanager\.io/ref}' 2>/dev/null || true)
+          echo "Installed from: ${ref:-nothing recorded}"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      # A Deployment going to Recreate (a StatefulSet to OnDelete) whose
+      # rollingUpdate settings are unowned defaults: the sync's server-side
+      # apply cannot take them away, and the API server refuses the object.
+      # The strategy alone is set first; that restarts nothing.
+      - name: Rollout strategy check
+        if: ${{ !inputs.render_only }}
+        uses: ./core-stack/.github/actions/strategy-check
+        with:
+          overlay: cd/${{ env.APP_PATH }}
+          namespace: ${{ inputs.namespace }}
+
+      - name: Sync and wait
+        id: sync
+        if: ${{ !inputs.render_only }}
+        uses: ./core-stack/.github/actions/argocd-app-sync
+        with:
+          app_name: ${{ env.RELEASE }}
+          argocd_namespace: ${{ inputs.argocd_namespace }}
+          project: ${{ inputs.argocd_project }}
+          repo_url: ${{ inputs.cd_repo_url != '' && inputs.cd_repo_url || format('https://github.com/{0}.git', inputs.cd_repo) }}
+          revision: ${{ inputs.cd_branch }}
+          path: ${{ env.APP_PATH }}
+          destination_namespace: ${{ inputs.namespace }}
+          expected_sha: ${{ steps.commit.outputs.commit_sha }}
+          core_stack_ref: ${{ inputs.core_stack_ref }}
+          timeout_seconds: ${{ inputs.sync_timeout_seconds }}
+          ignore_differences: ${{ inputs.ignore_differences }}
+
+      # Rollback covers the workloads: the previous folder goes back and Argo
+      # CD syncs it. It does not undo CRDs (crd-apply put them there, and the
+      # folder's base/crds.yaml is only a record): once a new CRD version is
+      # stored, going back can break the objects that use it. Upgrading a
+      # component whose CRDs change is done by the SaaS subscription's
+      # upgrade workflows (which back the CRDs and their objects up first),
+      # or by hand following docs/upgrading.md, or at your own risk. A first
+      # install has no previous folder, so there is nothing to roll back to.
+      # The rollback goes through the same pull request merge, made on the
+      # merged commit: made on this run's own (pre-merge) commit, the merge
+      # would see the folder unchanged since the base and keep the failed
+      # render.
+      - name: Put the previous render back
+        id: restore
+        if: failure() && inputs.rollback_on_failure && steps.commit.outputs.changed == 'true' && steps.commit.outputs.previous_sha != ''
+        shell: bash
+        working-directory: cd
+        env:
+          PREVIOUS: ${{ steps.commit.outputs.previous_sha }}
+          MERGED: ${{ steps.commit.outputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          git fetch -q origin "${{ inputs.cd_branch }}"
+          git checkout -q --detach "$MERGED"
+          git rm -rq --ignore-unmatch -- "$APP_DIR"
+          git checkout "$PREVIOUS" -- "$APP_DIR"
+
+      - name: Roll back to the previous render
+        id: rollback-commit
+        if: failure() && steps.restore.outcome == 'success'
+        uses: ./core-stack/.github/actions/cd-commit
+        with:
+          repo_dir: cd
+          repo: ${{ inputs.cd_repo }}
+          token: ${{ steps.cd-token.outputs.token }}
+          path: ${{ env.APP_DIR }}
+          branch: ${{ inputs.cd_branch }}
+          message: "Roll back ${{ env.RELEASE }} on ${{ inputs.cluster }} to ${{ steps.commit.outputs.previous_sha }}: the sync or health check failed (run ${{ github.run_id }})"
+
+      - name: Rolled back
+        id: rollback
+        if: failure() && steps.rollback-commit.outputs.changed == 'true'
+        shell: bash
+        env:
+          SHA: ${{ steps.rollback-commit.outputs.commit_sha }}
+          PREVIOUS: ${{ steps.commit.outputs.previous_sha }}
+        run: |
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "::warning::Rolled $RELEASE back to the render at ${PREVIOUS:0:7}"
+
+      - name: Wait for the rollback
+        if: failure() && steps.rollback.outputs.sha != ''
+        uses: ./core-stack/.github/actions/argocd-app-sync
+        with:
+          app_name: ${{ env.RELEASE }}
+          argocd_namespace: ${{ inputs.argocd_namespace }}
+          project: ${{ inputs.argocd_project }}
+          repo_url: ${{ inputs.cd_repo_url != '' && inputs.cd_repo_url || format('https://github.com/{0}.git', inputs.cd_repo) }}
+          revision: ${{ inputs.cd_branch }}
+          path: ${{ env.APP_PATH }}
+          destination_namespace: ${{ inputs.namespace }}
+          expected_sha: ${{ steps.rollback.outputs.sha }}
+          # The render is the previous one again, so is the ref.
+          core_stack_ref: ${{ steps.installed.outputs.ref }}
+          timeout_seconds: ${{ inputs.sync_timeout_seconds }}
+          ignore_differences: ${{ inputs.ignore_differences }}
+
+      - name: Result
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo ""
+            if [ "${{ inputs.render_only }}" = true ]; then
+              echo "**Rendered only:** artifact \`render-$RELEASE\`; nothing applied, committed or synced."
+            elif [ "${{ steps.sync.outcome }}" = success ]; then
+              echo "**Installed:** synced at \`${{ steps.commit.outputs.commit_sha }}\` and healthy."
+            elif [ -n "${{ steps.rollback.outputs.sha }}" ]; then
+              echo "**Failed and rolled back** to the previous render (\`${{ steps.commit.outputs.previous_sha }}\`)."
+            else
+              echo "**Failed.** See the step logs; Argo CD's own report is in *Sync and wait*."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,27 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v2
+name: arc-controller
+description: >
+  GitOps Manager core stack: the GitHub Actions Runner Controller (ARC), the
+  operator behind the runner scale sets. A wrapper around the upstream
+  gha-runner-scale-set-controller chart that installs its CRDs and adds the
+  extra RBAC the agent's install granted.
+type: application
+# The wrapper's own version. Bumped when anything in this folder changes,
+# including the dependency below.
+version: 0.1.0
+# The ARC version the pinned upstream chart ships: the 2026Q3 release's.
+appVersion: "0.14.2"
+dependencies:
+  # Pinned exactly, to the chart the 2026Q3 release ships (kmcore
+  # actions/gha-runner-scale-set-controller/base/latest_release.txt). An OCI
+  # chart: helm dependency build pulls it with no repo add. Renovate proposes
+  # bumps; nothing floats.
+  #
+  # NOT updated in place. ARC upgrades are replace mode (scale sets and CRDs
+  # deleted, then reinstalled), run by the paid upgrade workflow, never on the
+  # runners being upgraded. This chart is the create path only.
+  - name: gha-runner-scale-set-controller
+    version: 0.14.2
+    repository: oci://ghcr.io/actions/actions-runner-controller-charts

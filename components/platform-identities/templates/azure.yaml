@@ -1,0 +1,107 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+AKS: one managed identity per platform component (<cluster>-<component>, in
+the cluster's resource group, the names terraform/cluster-identities used), its
+federated credential for the component's service account, and its role
+assignments. ASO can grant only the roles on setup's fixed list (an ABAC
+condition on its Role Based Access Control Administrator assignment), so a
+role not on it fails in Azure, whatever is written here; the list is checked
+here too (templates/validate.yaml). detach-on-delete: removing this release
+never deletes an identity or a grant a running component needs.
+*/ -}}
+{{- $g := .Values.global.gom -}}
+{{- if eq $g.cloud "azure" -}}
+{{- $r := .Values.resolved -}}
+{{- $cluster := $g.cluster -}}
+{{- $sub := $g.azure.subscriptionId -}}
+{{- $roles := dict
+      "KeyVaultSecretsUser" "4633458b-17de-408a-b874-0445c86b69e6"
+      "DnsZoneContributor" "befefa01-2a29-4197-83a8-272ff33ce314"
+      "PrivateDnsZoneContributor" "b12aa53e-6015-4669-85d0-8515ebb3ae7f" -}}
+{{- range $comp, $c := .Values.components.azure }}
+{{- $id := printf "%s-%s" $cluster $comp }}
+---
+apiVersion: managedidentity.azure.com/v1api20230131
+kind: UserAssignedIdentity
+metadata:
+  name: platform-{{ $comp }}
+  namespace: nodepools
+  labels:
+    app.kubernetes.io/managed-by: gitops-manager
+    gitopsmanager.io/platform-identity: {{ $comp }}
+  annotations:
+    serviceoperator.azure.com/reconcile-policy: detach-on-delete
+spec:
+  azureName: {{ $id }}
+  location: {{ $r.location }}
+  owner:
+    armId: {{ printf "/subscriptions/%s/resourceGroups/%s" $sub $g.azure.resourceGroup }}
+  tags:
+    managed_by: AKSManagerAgent
+    deployed_by: GitOpsManager
+    cluster: {{ $cluster | quote }}
+  operatorSpec:
+    # The principal ID for the role assignments below, and the client ID the
+    # component's pre-render reads (az identity show) -- both from Azure.
+    configMaps:
+      principalId:
+        name: platform-{{ $comp }}-identity
+        key: principalId
+      clientId:
+        name: platform-{{ $comp }}-identity
+        key: clientId
+---
+apiVersion: managedidentity.azure.com/v1api20230131
+kind: FederatedIdentityCredential
+metadata:
+  name: platform-{{ $comp }}
+  namespace: nodepools
+  labels:
+    app.kubernetes.io/managed-by: gitops-manager
+    gitopsmanager.io/platform-identity: {{ $comp }}
+  annotations:
+    serviceoperator.azure.com/reconcile-policy: detach-on-delete
+spec:
+  azureName: {{ $id }}
+  owner:
+    name: platform-{{ $comp }}
+  issuer: {{ $r.issuer }}
+  subject: {{ printf "system:serviceaccount:%s:%s" $c.namespace $c.serviceAccount }}
+  audiences:
+    - api://AzureADTokenExchange
+{{- $grants := list }}
+{{- if eq $comp "external-secrets" }}
+{{- $grants = append $grants (dict "scope" $r.keyVaultId "role" "KeyVaultSecretsUser") }}
+{{- end }}
+{{- if eq $comp "external-dns" }}
+{{- range $r.dnsZoneIds }}
+{{- $role := ternary "PrivateDnsZoneContributor" "DnsZoneContributor" (contains "/providers/microsoft.network/privatednszones/" (lower .)) }}
+{{- $grants = append $grants (dict "scope" . "role" $role) }}
+{{- end }}
+{{- end }}
+{{- range $i, $gr := $grants }}
+---
+apiVersion: authorization.azure.com/v1api20220401
+kind: RoleAssignment
+metadata:
+  name: platform-{{ $comp }}-{{ $i }}
+  namespace: nodepools
+  labels:
+    app.kubernetes.io/managed-by: gitops-manager
+    gitopsmanager.io/platform-identity: {{ $comp }}
+  annotations:
+    serviceoperator.azure.com/reconcile-policy: detach-on-delete
+spec:
+  owner:
+    armId: {{ $gr.scope }}
+  principalIdFromConfig:
+    name: platform-{{ $comp }}-identity
+    key: principalId
+  principalType: ServicePrincipal
+  roleDefinitionReference:
+    armId: {{ printf "/subscriptions/%s/providers/Microsoft.Authorization/roleDefinitions/%s" $sub (get $roles $gr.role) }}
+  description: {{ printf "GitOps Manager platform: %s on %s" $comp $cluster | quote }}
+{{- end }}
+{{- end }}
+{{- end }}

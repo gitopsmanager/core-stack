@@ -1,0 +1,21 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+Renders nothing. Stops the render, before anything is committed, on a
+cluster that already has metrics-server from its cloud: the apply would fail
+on the Deployment's immutable selector after the Service and APIService had
+already been repointed, leaving the metrics API with no backend.
+*/ -}}
+{{- $g := .Values.global.gom -}}
+{{- if not (has $g.cloud (list "aws" "azure" "gcp")) -}}
+{{- fail (printf "global.gom.cloud must be aws, azure or gcp, got %q" $g.cloud) -}}
+{{- end -}}
+{{- if and (eq $g.cloud "aws") (ne (toString .Values.install.eksAddonRemoved) "true") -}}
+{{- fail "metrics-server on EKS: clusters GitOps Manager builds run it as the EKS managed add-on. Remove the add-on first, then set install.eksAddonRemoved=true (workflow input eks_addon_removed)" -}}
+{{- end -}}
+{{- if and (eq $g.cloud "azure") (ne (toString .Values.install.azure) "true") -}}
+{{- fail "metrics-server on AKS: AKS ships and reconciles its own. Set install.azure=true (workflow input allow_azure) only if this cluster has none" -}}
+{{- end -}}
+{{- if and (eq $g.cloud "gcp") (ne (toString .Values.install.gke) "true") -}}
+{{- fail "GKE runs metrics-server itself; set install.gke=true only to replace it" -}}
+{{- end -}}

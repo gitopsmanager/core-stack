@@ -1,0 +1,69 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+AKS: one Azure Service Operator ManagedClustersAgentPool per pool, as
+create_nodepool added it (the values come resolved from pre-render.py).
+
+The owner is the cluster by its ARM ID: ASO acts on this agent pool and never
+manages the cluster itself. An existing pool of this name is adopted (ASO
+takes over whatever it finds under the name). While autoscaling, no count:
+AKS would read it as a size to hold, and the autoscaler owns the count.
+*/ -}}
+{{- if eq .Values.resolved.cloud "azure" }}
+{{- $r := .Values.resolved }}
+{{- range $p := $r.pools }}
+---
+apiVersion: containerservice.azure.com/v1api20250801
+kind: ManagedClustersAgentPool
+metadata:
+  name: {{ $p.k8sName }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: gitops-manager-nodepools
+    nodepools.gitopsmanager.io/sku: {{ $p.sku | quote }}
+spec:
+  azureName: {{ $p.name | quote }}
+  owner:
+    armId: {{ $r.clusterArmId | quote }}
+  type: VirtualMachineScaleSets
+  mode: {{ $p.mode }}
+  vmSize: {{ $p.vmSize | quote }}
+  orchestratorVersion: {{ $p.version | quote }}
+  osDiskType: {{ $p.osDiskType }}
+  {{- if $p.osDiskSizeGB }}
+  osDiskSizeGB: {{ $p.osDiskSizeGB }}
+  {{- end }}
+  maxPods: {{ $p.maxPods }}
+  {{- if $p.zones }}
+  availabilityZones:
+    {{- toYaml $p.zones | nindent 4 }}
+  {{- end }}
+  {{- if $p.autoScale }}
+  enableAutoScaling: true
+  minCount: {{ $p.minCount }}
+  maxCount: {{ $p.maxCount }}
+  {{- else }}
+  enableAutoScaling: false
+  count: {{ $p.count }}
+  {{- end }}
+  {{- if $p.spot }}
+  scaleSetPriority: Spot
+  scaleSetEvictionPolicy: Delete
+  spotMaxPrice: {{ $p.spotMaxPrice }}
+  {{- end }}
+  {{- if $p.noGpu }}
+  gpuProfile:
+    driver: None
+  {{- end }}
+  {{- if $p.subnetId }}
+  vnetSubnetReference:
+    armId: {{ $p.subnetId | quote }}
+  {{- end }}
+  nodeLabels:
+    {{- toYaml $p.labels | nindent 4 }}
+  nodeTaints:
+    {{- toYaml $p.taints | nindent 4 }}
+  tags:
+    {{- toYaml $p.tags | nindent 4 }}
+{{- end }}
+{{- end }}

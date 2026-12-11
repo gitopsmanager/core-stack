@@ -1,0 +1,14 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- if .Values.priorityClass.create }}
+# The controller's priority class, as the kustomize install created it, so the
+# controller is scheduled ahead of workflow pods. The value is immutable.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: {{ .Values.priorityClass.name }}
+  annotations:
+    # Before the controller, which names it.
+    argocd.argoproj.io/sync-wave: "-1"
+value: {{ .Values.priorityClass.value | int }}
+{{- end }}

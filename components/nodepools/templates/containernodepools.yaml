@@ -1,0 +1,76 @@
+{{- /*
+Copyright (c) 2026 GitOps Manager, S.L.
+SPDX-License-Identifier: Apache-2.0
+
+GKE: one Config Connector ContainerNodePool per pool, as gkemanager-bootstrap's
+2-nodepools made them (the values come resolved from pre-render.py).
+
+The cluster is referenced, never managed: Config Connector acts on this node
+pool only. A pool of the same name already in the cluster is acquired
+(Config Connector takes over what it finds under spec.resourceID). GKE's own
+autoscaler owns the count between minNodeCount and maxNodeCount, per zone;
+initialNodeCount is only the starting size. The project comes from the
+annotation, so the pool is in the cluster's project whatever the namespace
+says.
+*/ -}}
+{{- if eq .Values.resolved.cloud "gcp" }}
+{{- $r := .Values.resolved }}
+{{- range $p := $r.pools }}
+---
+apiVersion: container.cnrm.cloud.google.com/v1beta1
+kind: ContainerNodePool
+metadata:
+  name: {{ $p.k8sName }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: gitops-manager-nodepools
+    nodepools.gitopsmanager.io/sku: {{ $p.sku | quote }}
+  annotations:
+    cnrm.cloud.google.com/project-id: {{ $r.project | quote }}
+spec:
+  resourceID: {{ $p.name | quote }}
+  location: {{ $r.location | quote }}
+  clusterRef:
+    external: {{ $r.clusterRef | quote }}
+  version: {{ $p.version | quote }}
+  initialNodeCount: {{ $p.initialNodeCount }}
+  autoscaling:
+    minNodeCount: {{ $p.minNodeCount }}
+    maxNodeCount: {{ $p.maxNodeCount }}
+  {{- if $p.zones }}
+  nodeLocations:
+    {{- toYaml $p.zones | nindent 4 }}
+  {{- end }}
+  management:
+    autoRepair: true
+    autoUpgrade: false
+  nodeConfig:
+    machineType: {{ $p.machineType | quote }}
+    diskSizeGb: {{ $p.diskSizeGb }}
+    diskType: pd-balanced
+    spot: {{ $p.spot }}
+    serviceAccountRef:
+      external: {{ $p.serviceAccount | quote }}
+    oauthScopes:
+      - https://www.googleapis.com/auth/cloud-platform
+    labels:
+      {{- toYaml $p.labels | nindent 6 }}
+    {{- if $p.taints }}
+    taint:
+      {{- range $t := $p.taints }}
+      - key: {{ $t.key | quote }}
+        value: {{ $t.value | quote }}
+        effect: {{ $t.effect }}
+      {{- end }}
+    {{- end }}
+    {{- if $p.resourceLabels }}
+    resourceLabels:
+      {{- toYaml $p.resourceLabels | nindent 6 }}
+    {{- end }}
+    workloadMetadataConfig:
+      mode: GKE_METADATA
+    shieldedInstanceConfig:
+      enableSecureBoot: true
+      enableIntegrityMonitoring: true
+{{- end }}
+{{- end }}

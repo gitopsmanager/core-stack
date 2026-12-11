@@ -1,0 +1,39 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- if .Values.project.enabled }}
+{{- $url := include "gom-argocd.cdRepoUrl" . }}
+# The project every core component's Application is in, Argo CD's own
+# included. Core components install cluster-scoped objects, so those are
+# allowed; destinations are this cluster only.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: {{ .Values.project.name }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    # After the CRDs, which are in the same render.
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+  # No resources finalizer: deleting the project must not be blocked by, or
+  # take down, the Applications in it.
+spec:
+  description: GitOps Manager core stack components
+  sourceRepos:
+    {{- if .Values.project.sourceRepos }}
+    {{- toYaml .Values.project.sourceRepos | nindent 4 }}
+    {{- else }}
+    - {{ $url | quote }}
+    {{- if hasSuffix ".git" $url }}
+    - {{ trimSuffix ".git" $url | quote }}
+    {{- end }}
+    {{- end }}
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: "*"
+  clusterResourceWhitelist:
+    - group: "*"
+      kind: "*"
+  namespaceResourceWhitelist:
+    - group: "*"
+      kind: "*"
+{{- end }}

@@ -1,0 +1,311 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Vendor defaults for the Elastic stack.
+#
+# Layering, last wins (see render-component):
+#   this file
+#   -> values-<cloud>.yaml (in this folder)
+#   -> the client's values.<environment>.yaml and values.<cluster>.yaml (in
+#      this folder of their core-stack repo; never shipped or overwritten)
+#   -> global.gom.* set by the workflow from its inputs
+#
+# Reproduces kmtemplate/elastic/cloud-on-k8s/cluster/base as the agent
+# rendered it, with kmcore's 2026Q3 defaults (elastic_cloud-on-k8s_beats),
+# and the units the app adds to them (Mi, m, Gi).
+#
+# DATA. Elasticsearch keeps its data in the volumes of the nodeSets below.
+# - Names are identity. elasticsearch, the nodeSet names (master-nodes,
+#   data-nodes) and the claim name are not values: renaming any of them makes
+#   ECK build a new cluster beside the old one.
+# - The first placement is permanent. A master's volume pins it to the zone
+#   it was first scheduled in. Install only when the eck node pool has at
+#   least master.count nodes, one node group per subnet on AWS.
+# - Storage grows through these values (Argo CD updates the claim template,
+#   ECK expands the volumes) and never shrinks. Before each render
+#   pre-render.py adopts a live size larger than the values (grown by hand)
+#   into the client's <cluster>.yaml, and refuses a master or data count lower
+#   than what runs. A different resource value rolls every pod.
+# - Version changes are upgrades and go through the paid upgrade plan:
+#   snapshot first, then approval. Elasticsearch cannot be downgraded.
+
+global:
+  gom:
+    cloud: ""        # aws | azure
+    cluster: ""      # cluster name, as in the env map
+    dnsZone: ""      # the zone's subdomain, e.g. use-dev.example.com
+
+# Every Elastic resource's version (beats_version in kmcore, which is the
+# whole stack's version, not just the Beats').
+stackVersion: "9.5.4"
+
+# The node label (and taint) the stack runs on: sku=eck. Filebeat and
+# Metricbeat are DaemonSets and run on every node, as before.
+sku: eck
+
+# Resource names, as the agent created them. Changing elasticsearch on a
+# running cluster creates a NEW, empty cluster; the old one is left in place
+# (it is never pruned).
+names:
+  elasticsearch: elasticsearch-quickstart
+  kibana: kibana-quickstart
+  apmServer: apm-server
+  filebeat: filebeat
+  filebeatHttp: filebeat-http
+  metricbeat: metricbeat
+
+elasticsearch:
+  master:
+    count: 3
+    resources:
+      requests:
+        memory: 1000Mi
+        cpu: 100m
+      limits:
+        memory: 2000Mi
+        cpu: 1000m
+    storage:
+      # Can grow (the class allows expansion), never shrink.
+      size: 10Gi
+      storageClassName: default-retain
+  data:
+    count: 3
+    resources:
+      requests:
+        memory: 1000Mi
+        cpu: 100m
+      limits:
+        memory: 3000Mi
+        cpu: 1000m
+    storage:
+      size: 1000Gi
+      storageClassName: default-retain
+
+kibana:
+  resources:
+    requests:
+      memory: 2000Mi
+      cpu: 25m
+    limits:
+      memory: 2000Mi
+      cpu: 1000m
+
+apmServer:
+  resources:
+    requests:
+      memory: 100Mi
+      cpu: 200m
+    limits:
+      memory: 500Mi
+      cpu: 1000m
+
+# Filebeat on every node: container logs, through autodiscover hints. Its
+# config is kmtemplate's filebeat-config.yaml. Inline in the Beat, not in a
+# Secret as the agent did it: the render refuses plain Secrets, and ECK merges
+# an inline config with the output settings exactly as it does a referenced
+# one.
+filebeat:
+  resources:
+    requests:
+      memory: 100Mi
+      cpu: 100m
+    limits:
+      memory: 300Mi
+      cpu: 500m
+  config:
+    filebeat.autodiscover:
+      providers:
+        - type: kubernetes
+          node: ${NODE_NAME}
+          hints.enabled: true
+          hints.default_config:
+            type: filestream
+            id: container-${data.container.id}
+            close.on_state_change.removed: false
+            prospector.scanner.symlinks: true
+            parsers:
+              - container:
+                  format: "cri"
+            paths:
+              - /var/log/containers/*${data.kubernetes.container.id}.log
+            scan_frequency: 5s
+            close_inactive: 10m
+            ignore_older: 20m
+            clean_inactive: 30m
+    http:
+      enabled: true
+      host: 0.0.0.0
+      port: 5066
+    processors:
+      - add_cloud_metadata: {}
+      - add_host_metadata: {}
+      - add_kubernetes_metadata:
+          host: ${NODE_NAME}
+          matchers:
+            - logs_path:
+                logs_path: "/var/log/containers/"
+
+# The HTTP-input Filebeat: applications post JSON to it on 8080, behind the
+# logstash Service and the http-server routes. No resources set, as before.
+filebeatHttp:
+  config:
+    filebeat:
+      inputs:
+        - type: http_endpoint
+          enabled: true
+          listen_address: 0.0.0.0
+          listen_port: 8080
+    processors:
+      - add_host_metadata: {}
+      - add_cloud_metadata: {}
+    http:
+      enabled: true
+      host: "0.0.0.0"
+      port: 5068
+
+# Metricbeat on every node: host, kubelet and autodiscovered metrics. Config
+# is kmtemplate's metricbeat-config.yaml.
+metricbeat:
+  resources:
+    requests:
+      memory: 100Mi
+      cpu: 100m
+    limits:
+      memory: 300Mi
+      cpu: 500m
+  config:
+    metricbeat:
+      autodiscover:
+        providers:
+          - type: kubernetes
+            node: ${NODE_NAME}
+            hints:
+              enabled: "true"
+              default_config: {}
+      modules:
+        - module: system
+          hostfs: /hostfs
+          period: 10s
+          metricsets:
+            - cpu
+            - load
+            - memory
+            - network
+            - process
+            - process_summary
+          process:
+            include_top_n:
+              by_cpu: 5
+              by_memory: 5
+          processes:
+            - .*
+        - module: system
+          hostfs: /hostfs
+          period: 1m
+          metricsets:
+            - filesystem
+            - fsstat
+          processors:
+            - drop_event:
+                when:
+                  regexp:
+                    system:
+                      filesystem:
+                        mount_point: ^/(sys|cgroup|proc|dev|etc|host|lib)($|/)
+        - module: kubernetes
+          metricsets:
+            - node
+            - system
+            - pod
+            - container
+            - volume
+          hosts:
+            - https://localhost:10250
+          bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+          ssl:
+            verification_mode: none
+      processors:
+        - add_cloud_metadata: {}
+        - add_host_metadata: {}
+    processors:
+      - add_cloud_metadata: {}
+      - add_host_metadata: {}
+
+# Ingress and IngressRoute pairs, as all-ingress.yaml had them: per cluster
+# <cluster>-<namespace>-<app>.<dnsZone>, and per zone
+# <namespace>-<app>.<dnsZone>, for elasticsearch, apm-server, kibana-web-ui
+# and http-server. The routes are on websecure with Traefik's default
+# certificate (dns-zone-certs); the Ingresses redirect web to https.
+ingress:
+  enabled: true
+  # The per-zone hosts. Only one cluster in a zone can hold them.
+  zoneHosts: true
+
+# kube-event-poller: prints the cluster's Kubernetes events as JSON for
+# Filebeat to ship. As before, it installs the Python client at start-up, so
+# it needs to reach PyPI.
+eventPoller:
+  enabled: true
+  image: python:3.10
+
+# The coredns-custom ConfigMap in kube-system: AKS's CoreDNS forwards
+# internal.cloudapp.net to Azure DNS and logs errors only. AKS only; set in
+# values-azure.yaml.
+corednsCustom:
+  enabled: false
+
+# Index lifecycle: the ILM policies and component templates the agent set
+# through the Elasticsearch API once the stack was up
+# (kubeapi.set_seven_day_ilm_policy). Without them Elasticsearch keeps logs
+# and metrics forever, and a new cluster fills its 1000Gi data volumes. Here
+# a Job applies them after every Argo CD sync (a PostSync hook) and every
+# helm install or upgrade; each request is a PUT, so re-applying is harmless.
+# The defaults are exactly what the agent sent. A change takes effect on the
+# next rollover of each data stream, not on indices already rolled over.
+ilm:
+  enabled: true
+  # Empty: the Elasticsearch image at stackVersion. It ships curl (its base
+  # image, ubi9-minimal, has it), and it is already on the eck nodes. Set an
+  # image pinned by exact tag only to override.
+  image: ""
+  # The policies the Beats' and the built-in logs and metrics data streams
+  # use, and Stack Monitoring's.
+  sevenDay:
+    policies:
+      - filebeat
+      - metricbeat
+      - metrics
+      - logs
+      - .monitoring-8-ilm-policy
+    rolloverMaxAge: 7d
+    rolloverMaxPrimaryShardSize: 50gb
+    warmMinAge: 2d
+    deleteMinAge: 7d
+  # APM error logs (logs-apm.error-*), through the logs-apm.error@custom
+  # component template: kept longer, and downsampled once cold.
+  apmErrorLogs:
+    rolloverMaxAge: 30d
+    rolloverMaxPrimaryShardSize: 50gb
+    warmMinAge: 2d
+    coldMinAge: 7d
+    downsampleInterval: 1h
+    downsampleWaitTimeout: 1d
+    deleteMinAge: 14d
+  # APM traces (traces-apm*), through traces@custom: Elasticsearch's own
+  # built-in 7-day policy.
+  tracesPolicy: 7-days@lifecycle
+  # How long the Job waits for Elasticsearch to answer green or yellow, and
+  # how long it may run in all. Argo CD only starts it once the stack is
+  # Healthy, so the wait is normally short.
+  waitTimeoutSeconds: 600
+  activeDeadlineSeconds: 900
+  backoffLimit: 1
+  # Kept a day after it finishes, so its log can be read; the next sync
+  # replaces it anyway.
+  ttlSecondsAfterFinished: 86400
+  resources:
+    requests:
+      memory: 32Mi
+      cpu: 10m
+    limits:
+      memory: 128Mi
+      cpu: 200m

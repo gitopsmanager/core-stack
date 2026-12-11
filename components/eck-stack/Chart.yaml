@@ -1,0 +1,22 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v2
+name: eck-stack
+description: >
+  GitOps Manager core stack: the Elastic stack the platform runs, managed by
+  the ECK operator (the eck-operator component). Elasticsearch, Kibana, APM
+  Server, Filebeat (a DaemonSet and the HTTP-input Deployment) and Metricbeat,
+  with their ingresses, RBAC and the Kubernetes event poller.
+type: application
+# The wrapper's own version. Bumped when anything in this folder changes.
+version: 0.2.0
+# The Elastic stack version: the 2026Q3 release's (kmcore
+# elastic_cloud-on-k8s_beats 9.5.4). The chart's stackVersion value is what
+# is deployed; keep the two the same.
+appVersion: "9.5.4"
+# No dependency, on purpose. Elastic's eck-stack charts (eck-elasticsearch,
+# eck-kibana, eck-beats, eck-apm-server) pass each spec through from values
+# untemplated, add their own labels and a license annotation to every
+# resource, take one Beat per chart, and name their RBAC differently. The
+# templates here reproduce kmtemplate's objects field for field instead, so a
+# takeover does not roll the Elasticsearch pods. See templates/.

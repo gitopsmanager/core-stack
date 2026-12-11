@@ -1,0 +1,15 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Azure: an internal load balancer on a fixed address.
+#
+# The same address is also the Ingress status endpoint
+# (traefik.providers.kubernetesIngress.ingressEndpoint.ip). The upstream chart
+# does not tpl that value, so it cannot read global.gom here; the Traefik
+# workflow sets it directly with --set.
+traefik:
+  service:
+    annotations:
+      service.beta.kubernetes.io/azure-load-balancer-internal: "true"
+      # The supported way to fix the address; spec.loadBalancerIP, which the
+      # kustomize install used, is deprecated.
+      service.beta.kubernetes.io/azure-load-balancer-ipv4: "{{ .Values.global.gom.azure.loadBalancerIP }}"

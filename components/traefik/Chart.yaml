@@ -1,0 +1,20 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v2
+name: traefik
+description: >
+  GitOps Manager core stack: Traefik as the cluster's internal ingress. A
+  wrapper around the upstream chart that adds the zone certificate (an
+  ExternalSecret) and the dashboard route, and sets the vendor defaults.
+type: application
+# The wrapper's own version. Bumped when anything in this folder changes,
+# including the dependency below.
+version: 0.1.0
+# The Traefik version the pinned upstream chart ships: the 2026Q3 release's.
+appVersion: "v3.7.13"
+dependencies:
+  # Pinned exactly, to the chart the 2026Q3 release ships (kmcore). Renovate
+  # proposes bumps; nothing floats.
+  - name: traefik
+    version: 41.6.0
+    repository: https://traefik.github.io/charts

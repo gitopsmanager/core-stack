@@ -1,0 +1,6 @@
+dependencies:
+- name: azure-service-operator
+  repository: https://raw.githubusercontent.com/Azure/azure-service-operator/main/v2/charts
+  version: 2.21.1
+digest: sha256:49ab82067ca2346d5144269f721387941a26d9ca572c950944fc81ccd6f9a6cc
+generated: "2026-11-03T07:23:11.9294959+01:00"

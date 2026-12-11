@@ -1,0 +1,25 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v2
+name: aks-node-termination-handler
+description: >
+  GitOps Manager core stack, Azure only: drains an AKS spot node when Azure
+  schedules its eviction, and posts the event to a webhook. A wrapper around
+  the upstream chart that pins the image, adds the webhook payload and takes
+  the webhook URL from an ExternalSecret.
+type: application
+# The wrapper's own version. Bumped when anything in this folder changes,
+# including the dependency below.
+version: 0.1.0
+# The handler version the image is pinned to (values.yaml). kmcore 2026Q3
+# ships the image as "latest"; on 28 Oct 2026 latest is v1.0.23 (same digest,
+# pushed 6 Oct 2026).
+appVersion: "v1.0.23"
+dependencies:
+  # Pinned exactly, to the chart kmcore 2026Q3's manifests were rendered from
+  # (their labels say aks-node-termination-handler-1.2.0). The chart itself
+  # defaults the image to :latest; values.yaml pins it. Renovate proposes
+  # bumps; nothing floats.
+  - name: aks-node-termination-handler
+    version: 1.2.0
+    repository: https://maksim-paskal.github.io/aks-node-termination-handler/

@@ -1,0 +1,50 @@
+<!-- Copyright (c) 2026 GitOps Manager, S.L. SPDX-License-Identifier: Apache-2.0 -->
+# Stack files
+
+One file per cluster, `stacks/<cluster>.json`: the settings
+[`install-core-stack.yml`](../.github/workflows/install-core-stack.yml) installs
+the core stack with. Run it from Actions -> install-core-stack -> Run workflow
+with the cluster's name.
+
+**Create only.** It installs on a NEW cluster. Running it again over an
+installed cluster moves every component at once with none of the upgrade steps:
+upgrade as [docs/upgrading.md](../docs/upgrading.md) says instead.
+
+## What goes in
+
+Each key is an input of [`core-stack.yml`](../.github/workflows/core-stack.yml)
+(the full list, types and defaults: [`tools/core-stack-inputs.json`](../tools/core-stack-inputs.json)).
+Leave out anything whose default suits. A key that isn't an input stops the run,
+so a typo can't be silently ignored. Keys starting with `$`, and `comment`, are
+skipped, for notes.
+
+| Group | Keys |
+|---|---|
+| **Always** | `cloud` (`aws`, `azure` or `gcp`), `environment`, `dns_zone`, `zone_prefix`, `cd_repo`, `cd_app_client_id`. `runs_on` is optional: the cloud's long-job runners, `gom-<cloud>-long`, unless the stack file or the repository variable `CORE_STACK_RUNNER` names another |
+| **Signing in** | AWS: `aws_region`, and `aws_role_arn` to assume one. Azure: `azure_client_id`, `azure_tenant_id`, `azure_subscription_id`, `azure_resource_group`. Google Cloud: `gcp_project`, `gcp_location`, and with `gcp_auth: oidc` `gcp_workload_identity_provider`, `gcp_service_account` |
+| **Secrets** | AWS: `secrets_region`, `secrets_role_arn`. Azure: `key_vault_name`, `eso_client_id`. Google Cloud: `gcp_secrets_project`, optionally `gcp_eso_service_account` |
+| **AWS load balancer** | `vpc_id`, `webhook_ca_bundle`, `nlb_subnets`, `nlb_security_group` (filled from the create's record when there is one) |
+| **Azure / Google Cloud load balancer** | `load_balancer_ip` (required on Azure, optional on Google Cloud) |
+| **DNS** | AWS: `external_dns_role_arn` (IRSA only). Azure: `dns_zone_subscription_id`, `dns_zone_resource_group`, `dns_zone_type`, `external_dns_client_id`. Google Cloud: `dns_zone_project`, `dns_zone_type`, optionally `gcp_external_dns_service_account` |
+| **Headlamp sign-in** | `oidc_client_id`, `oidc_issuer_url`, `oidc_scopes`, `oidc_use_access_token`, `oidc_secret_store` |
+| **CD repo access** | The GitHub App in `cd_app_client_id`, secret `CD_APP_PRIVATE_KEY` (contents and pull requests read and write). A GitHub App is required, and there is no token option |
+| **Commits** | Every write goes through a pull request that is squash-merged (gitopsmanager/Auto-Commit-Squash-Merge), so concurrent changes are merged, never overwritten. The CD App needs **Pull requests: write** as well as Contents (k8s-deploy's commits need it too) |
+| **Runners** | `github_org`, `deploy_runner_name`, `runner_group` |
+| **What to install** | `install_headlamp`, `install_argo_workflows`, `install_redisinsight`, `install_arc`, `install_eck`, `install_metrics_server`, `install_aks_node_termination_handler`, `install_node_pool_operator` (`true` / `false`) |
+| **Node pool operator** | Azure: nothing to set for its identity: aksmanager-bootstrap's `bootstrap-cluster-identities.yml` makes it and writes its client ID to the vault, where the operator's settings read it. `aso_client_id` is only a record of it. Both clouds: `install_node_pool_operator`, once the operator's identity exists. See [`components/nodepools/README.md`](../components/nodepools/README.md) |
+
+## Where values come from, later wins
+
+1. `core-stack.yml`'s defaults
+2. **The create's record** of the cluster, `clusters/<cluster>.outputs.json`
+   in the bootstrap repo, when the repository variable `BOOTSTRAP_REPO`
+   (owner/name) names it: the region, VPC, subnets and the load balancer
+   controller's webhook CA, so they needn't be copied by hand
+3. **This file**
+4. **The run's `config`**: a JSON object typed into the Run workflow form,
+   e.g. `{"install_eck": false}` for one run
+
+Check a file before running it: `python3 tools/resolve_stack.py --cluster <cluster>`
+prints what the run would use, or the first thing wrong.
+
+Examples: [`example-aws.json`](example-aws.json), [`example-azure.json`](example-azure.json), [`example-gcp.json`](example-gcp.json).

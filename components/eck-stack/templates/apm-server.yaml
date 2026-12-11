@@ -1,0 +1,46 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# APM Server, as kmtemplate's apm-server.yaml: plain HTTP inside the cluster
+# (Traefik terminates TLS), anonymous intake for the Python and .NET agents.
+apiVersion: apm.k8s.elastic.co/v1
+kind: ApmServer
+metadata:
+  name: {{ .Values.names.apmServer }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  config:
+    apm-server:
+      auth.anonymous.enabled: true
+      auth.api_key.enabled: true
+      auth.anonymous.allow_agent:
+        - python
+        - dotnet
+  http:
+    service:
+      metadata: {}
+      spec: {}
+    tls:
+      selfSignedCertificate:
+        disabled: true
+  version: {{ .Values.stackVersion }}
+  count: 1
+  elasticsearchRef:
+    name: {{ .Values.names.elasticsearch }}
+  kibanaRef:
+    name: {{ .Values.names.kibana }}
+  podTemplate:
+    metadata:
+      annotations:
+        co.elastic.logs/enabled: "true"
+        co.elastic.logs/json: "true"
+        co.elastic.logs/json.add_error_key: "true"
+        co.elastic.logs/json.keys_under_root: "true"
+    spec:
+      affinity:
+        {{- include "gom-eck.skuAffinity" . | nindent 8 }}
+      tolerations:
+        {{- include "gom-eck.skuTolerations" . | nindent 6 }}
+      containers:
+      - name: apm-server
+        resources:
+          {{- toYaml .Values.apmServer.resources | nindent 10 }}

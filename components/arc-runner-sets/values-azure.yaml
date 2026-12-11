@@ -1,0 +1,28 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Azure: the scale set names the GUI gives an AKS cluster, workload identity
+# on the build runners, and the listener's search domain.
+build:
+  runnerScaleSetName: azure-linux-self-hosted-build-runner
+  template:
+    metadata:
+      labels:
+        # Only the build pods, as before: they push to ACR as <cluster>-arc-push
+        # (client ID on the shared service account, federated credential made
+        # by the agent for arc-<org>/arc-runner-set-gha-rs-no-permission).
+        azure.workload.identity/use: "true"
+  listenerTemplate:
+    spec:
+      # The agent's listener resolved short names in the VNet's Azure DNS
+      # suffix. Only on Azure here: on AWS the suffix means nothing, and the
+      # agent set it there too.
+      dnsConfig:
+        searches:
+          - internal.cloudapp.net
+deploy:
+  runnerScaleSetName: azure-linux-self-hosted-deploy-runner
+  listenerTemplate:
+    spec:
+      dnsConfig:
+        searches:
+          - internal.cloudapp.net

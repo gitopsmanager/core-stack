@@ -1,0 +1,26 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- if .Values.extraClusterRole.enabled }}
+# The rules the agent's install added to the controller's ClusterRole, kept as
+# a ClusterRole of their own (see extraClusterRole in values.yaml).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Name }}-gha-rs-controller-extra
+rules:
+  {{- toYaml .Values.extraClusterRole.rules | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Name }}-gha-rs-controller-extra
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .Release.Name }}-gha-rs-controller-extra
+subjects:
+  # The upstream chart's service account: <release>-gha-rs-controller.
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-gha-rs-controller
+    namespace: {{ .Release.Namespace }}
+{{- end }}

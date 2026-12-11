@@ -1,0 +1,441 @@
+{
+  "_comment": "Copyright (c) 2026 GitOps Manager, S.L. SPDX-License-Identifier: Apache-2.0 -- GENERATED from core-stack.yml's inputs; read by tools/resolve_stack.py.",
+  "inputs": {
+    "runs_on": {
+      "type": "string",
+      "default": "",
+      "required": true
+    },
+    "core_stack_repo": {
+      "type": "string",
+      "default": "",
+      "required": true
+    },
+    "core_stack_ref": {
+      "type": "string",
+      "default": "",
+      "required": true
+    },
+    "cloud": {
+      "type": "string",
+      "default": "",
+      "required": true
+    },
+    "environment": {
+      "type": "string",
+      "default": "",
+      "required": true
+    },
+    "cluster": {
+      "type": "string",
+      "default": "",
+      "required": true
+    },
+    "aws_region": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "aws_auth": {
+      "type": "string",
+      "default": "ambient",
+      "required": false
+    },
+    "aws_role_arn": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "azure_auth": {
+      "type": "string",
+      "default": "identity",
+      "required": false
+    },
+    "azure_client_id": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "azure_tenant_id": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "azure_subscription_id": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "azure_resource_group": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "gcp_auth": {
+      "type": "string",
+      "default": "ambient",
+      "required": false
+    },
+    "gcp_project": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "gcp_location": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "gcp_workload_identity_provider": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "gcp_service_account": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "cd_repo": {
+      "type": "string",
+      "default": "",
+      "required": true
+    },
+    "cd_branch": {
+      "type": "string",
+      "default": "main",
+      "required": false
+    },
+    "cd_app_client_id": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "requested_by": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "request_id": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "aso_client_id": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "secrets_role_arn": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "key_vault_name": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "dns_zone": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "dns_zone_subscription_id": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "dns_zone_resource_group": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "dns_zone_type": {
+      "type": "string",
+      "default": "private",
+      "required": false
+    },
+    "secrets_region": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "aws_identity": {
+      "type": "string",
+      "default": "podIdentity",
+      "required": false
+    },
+    "eso_role_arn": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "eso_client_id": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "gcp_secrets_project": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "gcp_eso_service_account": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "platform_identities": {
+      "type": "boolean",
+      "default": false,
+      "required": false
+    },
+    "zone_prefix": {
+      "type": "string",
+      "default": "",
+      "required": true
+    },
+    "vpc_id": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "lbc_role_arn": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "webhook_ca_bundle": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "cost_tag_name": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "cost_tag_value": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "external_dns_role_arn": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "dns_zone_tenant_id": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "external_dns_client_id": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "dns_zone_project": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "gcp_external_dns_service_account": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "nlb_subnets": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "nlb_security_group": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "load_balancer_ip": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "cluster_autoscaler_role_arn": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "eks_addon_removed": {
+      "type": "boolean",
+      "default": false,
+      "required": false
+    },
+    "allow_azure": {
+      "type": "boolean",
+      "default": false,
+      "required": false
+    },
+    "oidc_client_id": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "oidc_issuer_url": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "oidc_scopes": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "oidc_use_access_token": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "oidc_secret_store": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "github_org": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "arc_mode": {
+      "type": "string",
+      "default": "all",
+      "required": false
+    },
+    "arc_instances": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "build_runner_name": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "deploy_runner_name": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "runner_group": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "arc_push_client_id": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "webhook_secret_key": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "webhook_channel": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "webhook_username": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "removed_pools": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
+    "verify_timeout_minutes": {
+      "type": "number",
+      "default": 60,
+      "required": false
+    },
+    "rollback_on_failure": {
+      "type": "boolean",
+      "default": true,
+      "required": false
+    },
+    "install_aws_load_balancer_controller": {
+      "type": "boolean",
+      "default": true,
+      "required": false
+    },
+    "install_metrics_server": {
+      "type": "boolean",
+      "default": false,
+      "required": false
+    },
+    "install_headlamp": {
+      "type": "boolean",
+      "default": true,
+      "required": false
+    },
+    "install_argo_workflows": {
+      "type": "boolean",
+      "default": true,
+      "required": false
+    },
+    "install_redisinsight": {
+      "type": "boolean",
+      "default": true,
+      "required": false
+    },
+    "install_arc": {
+      "type": "boolean",
+      "default": true,
+      "required": false
+    },
+    "install_aks_node_termination_handler": {
+      "type": "boolean",
+      "default": true,
+      "required": false
+    },
+    "install_eck": {
+      "type": "boolean",
+      "default": true,
+      "required": false
+    },
+    "install_node_pool_operator": {
+      "type": "boolean",
+      "default": false,
+      "required": false
+    }
+  },
+  "settings": {
+    "cd_app_key_secret": {
+      "type": "string",
+      "default": "CD_APP_PRIVATE_KEY"
+    },
+    "install_example_app": {
+      "type": "boolean",
+      "default": false
+    },
+    "example_app_push": {
+      "type": "string",
+      "default": "file"
+    },
+    "example_app_registry": {
+      "type": "string",
+      "default": ""
+    },
+    "argocd_username": {
+      "type": "string",
+      "default": "admin"
+    },
+    "argocd_password_secret": {
+      "type": "string",
+      "default": "ARGOCD_PASSWORD"
+    }
+  }
+}

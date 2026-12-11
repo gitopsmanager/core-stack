@@ -1,0 +1,110 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+name: Kube context
+description: >
+  Point kubectl at an EKS, AKS or GKE cluster (or, on a runner with
+  GOM_LOCAL_CLUSTER=true, a local k3s test cluster). Run cloud-login first. On AKS
+  the kubeconfig is converted with kubelogin, which clusters with local
+  accounts off (Entra sign-in) require and others accept. On GKE it uses
+  gke-gcloud-auth-plugin (in the runner image; installed here when missing).
+
+inputs:
+  cloud:
+    description: aws | azure | gcp
+    required: true
+  cluster:
+    description: Cluster name.
+    required: true
+  aws_region:
+    description: Region of the EKS cluster.
+    required: false
+    default: ""
+  azure_resource_group:
+    description: Resource group of the AKS cluster.
+    required: false
+    default: ""
+  gcp_project:
+    description: Project of the GKE cluster.
+    required: false
+    default: ""
+  gcp_location:
+    description: Location (region or zone) of the GKE cluster.
+    required: false
+    default: ""
+  kubectl_version:
+    description: kubectl to install. Pinned; works against clusters one minor version either side (1.35-1.37).
+    required: false
+    default: v1.36.6
+
+runs:
+  using: composite
+  steps:
+    - name: Install kubectl
+      uses: azure/setup-kubectl@v5
+      with:
+        version: ${{ inputs.kubectl_version }}
+
+    - name: Install kubelogin
+      if: inputs.cloud == 'azure'
+      uses: azure/use-kubelogin@v1
+      with:
+        kubelogin-version: v0.2.20
+
+    - name: Write kubeconfig
+      shell: bash
+      env:
+        CLOUD: ${{ inputs.cloud }}
+        CLUSTER: ${{ inputs.cluster }}
+        REGION: ${{ inputs.aws_region }}
+        RG: ${{ inputs.azure_resource_group }}
+        GCP_PROJECT: ${{ inputs.gcp_project }}
+        GCP_LOCATION: ${{ inputs.gcp_location }}
+      run: |
+        set -euo pipefail
+        # A kubeconfig of its own, so a runner that is reused never talks to the
+        # previous job's cluster.
+        export KUBECONFIG="$RUNNER_TEMP/kubeconfig-$CLUSTER"
+        echo "KUBECONFIG=$KUBECONFIG" >> "$GITHUB_ENV"
+        # A local test cluster (GOM_LOCAL_CLUSTER=true on the runner;
+        # examples/k3s): the runner was given the cluster's kubeconfig, and
+        # nothing is asked of a cloud. Only ever k3s: any other cluster is
+        # refused, so the variable cannot point an install at a real one.
+        if [ "${GOM_LOCAL_CLUSTER:-}" = true ]; then
+          src="${GOM_LOCAL_KUBECONFIG:-}"
+          [ -n "$src" ] && [ -f "$src" ] || { echo "::error::GOM_LOCAL_CLUSTER is set, so GOM_LOCAL_KUBECONFIG must name the cluster's kubeconfig file on the runner"; exit 1; }
+          cp "$src" "$KUBECONFIG"
+          chmod 600 "$KUBECONFIG"
+          version=$(kubectl get --raw /version) || { echo "::error::The cluster in GOM_LOCAL_KUBECONFIG does not answer"; exit 1; }
+          case "$version" in
+            *+k3s*) echo "Local k3s cluster; no cloud sign-in." ;;
+            *) echo "::error::GOM_LOCAL_CLUSTER is only for k3s test clusters, and this cluster is not k3s"; exit 1 ;;
+          esac
+        elif [ "$CLOUD" = aws ]; then
+          [ -n "$REGION" ] || { echo "::error::aws_region is required on AWS"; exit 1; }
+          aws eks update-kubeconfig --name "$CLUSTER" --region "$REGION" --kubeconfig "$KUBECONFIG"
+        elif [ "$CLOUD" = gcp ]; then
+          [ -n "$GCP_PROJECT" ] && [ -n "$GCP_LOCATION" ] || { echo "::error::gcp_project and gcp_location are required on Google Cloud"; exit 1; }
+          if ! command -v gke-gcloud-auth-plugin >/dev/null; then
+            # GitHub-hosted runners: the plugin from Google's apt repository,
+            # as the runner image has it.
+            sudo apt-get install -y -qq google-cloud-cli-gke-gcloud-auth-plugin >/dev/null
+          fi
+          export USE_GKE_GCLOUD_AUTH_PLUGIN=True
+          # The DNS-based endpoint: reachable from anywhere the IAM check
+          # allows, so a private cluster needs no route from the runner.
+          gcloud container clusters get-credentials "$CLUSTER" --project "$GCP_PROJECT"             --location "$GCP_LOCATION" --dns-endpoint
+        else
+          [ -n "$RG" ] || { echo "::error::azure_resource_group is required on Azure"; exit 1; }
+          az aks get-credentials --resource-group "$RG" --name "$CLUSTER" --file "$KUBECONFIG" --overwrite-existing
+          # Uses the az login from cloud-login. Harmless on clusters that still
+          # have local accounts: only exec-based users are rewritten.
+          kubelogin convert-kubeconfig -l azurecli --kubeconfig "$KUBECONFIG"
+        fi
+
+    - name: Check access
+      shell: bash
+      run: |
+        set -euo pipefail
+        kubectl version --output=yaml | grep -E 'gitVersion' || true
+        kubectl auth can-i '*' '*' --all-namespaces >/dev/null \
+          || echo "::warning::This identity is not cluster-admin; installs may fail on RBAC."

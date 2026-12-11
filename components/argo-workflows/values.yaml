@@ -1,0 +1,175 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Vendor defaults for Argo Workflows, the first layer above the upstream
+# chart's own.
+#
+# Layering, last wins (see render-component):
+#   upstream chart defaults
+#   -> this file
+#   -> the client's values.<environment>.yaml and values.<cluster>.yaml (in
+#      this folder of their core-stack repo; never shipped or overwritten)
+#   -> global.gom.* set by the workflow from its inputs
+#
+# Nothing differs between the clouds, so there is no values-<cloud>.yaml.
+#
+# Reproduces what kmtemplate/argoproj/argo installed: namespace argo, the
+# argo-server Service on 2746, server auth mode, plain HTTP behind Traefik, the
+# full CRDs, and the same UI hosts.
+#
+# SELECTORS DO NOT MATCH the kustomize install. The agent's Deployments select
+# on `app: argo-server` and `app: workflow-controller`; the upstream chart
+# selects on app.kubernetes.io/name + instance and has no value to change that.
+# The controller Deployment's name changes too (workflow-controller ->
+# argo-workflow-controller). Taking over a cluster the agent installed:
+#   - delete the agent's Deployments first:
+#       kubectl -n argo delete deployment argo-server workflow-controller
+#     argo-server cannot be updated in place (selector), and a workflow-controller
+#     left running would compete with the new one. The UI is down until the new
+#     server is ready; running workflows carry on and are picked up again.
+#   - Argo CD does not prune what it never tracked. The agent's RBAC stays until
+#     removed by hand: ClusterRoles argo-aggregate-to-{view,edit,admin},
+#     argo-cluster-role, argo-server-cluster-role; ClusterRoleBindings
+#     argo-binding, argo-server-binding, argo-aggregate-to-admin-binding; Role
+#     and RoleBinding argo-role / argo-binding in argo.
+
+# Set by the workflow on every render.
+global:
+  gom:
+    cloud: ""        # aws | azure
+    cluster: ""      # cluster name, as in the env map
+    dnsZone: ""      # the zone's subdomain, e.g. use-dev.example.com
+    zonePrefix: ""   # the zone's prefix, e.g. use-dev
+
+# The zone's wildcard certificate, synced into this namespace for the
+# Ingresses' tls section, as the agent copied it here before.
+zoneCert:
+  enabled: true
+  secretName: dns-zone-certs
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: cloud-secret-store
+  # Empty means the default for the cloud:
+  #   aws:   /EKSManagerZones/<zonePrefix>-dns-zone-certs  (Secrets Manager)
+  #   azure: <zonePrefix>-dns-zone-certs                    (Key Vault)
+  remoteKey: ""
+
+# The UI, at the hosts the kustomize install used. Each host has an Ingress on
+# web (redirected to https) and an IngressRoute on websecure.
+ui:
+  enabled: true
+  # Empty means <cluster>-<namespace>-argo-web-ui.<dnsZone>.
+  host: ""
+  # The zone-wide alias, <namespace>-argo-web-ui.<dnsZone>, with no cluster in
+  # it. Only one cluster in a zone can answer it; turn it off on the others.
+  zoneHost:
+    enabled: true
+    host: ""
+
+# The controller's priority class, as the kustomize install created it. The
+# value is immutable, so it is kept as it was.
+priorityClass:
+  create: true
+  name: workflow-controller
+  value: 1000000
+
+# The kustomize install bound the controller's service account to the
+# aggregated admin role for argoproj.io. Kept, under a new name: the old
+# binding's roleRef (argo-aggregate-to-admin) cannot be changed in place.
+controllerAdminBinding:
+  enabled: true
+
+argo-workflows:
+  # Names as before: argo-server for the Service, Deployment and service
+  # account. The controller Deployment becomes argo-workflow-controller; the
+  # chart always prefixes it.
+  fullnameOverride: argo
+
+  # Full CRDs, as the kustomize install left them (its overlay applies
+  # base/crds/full). The chart installs them from a PreSync Job
+  # (argo-workflows-crdinstaller, same tag as the controller) with server-side
+  # apply, because they are too large for a plain apply. Argo CD runs Helm
+  # hooks as sync hooks; the CRDs are not tracked or pruned by it.
+  crds:
+    install: true
+    keep: true
+    full: true
+    upgradeJob:
+      # The Job exposes no affinity; nodeSelector does the same job here.
+      nodeSelector:
+        kubernetes.io/os: linux
+        sku: general
+      tolerations:
+        - key: sku
+          operator: Equal
+          value: general
+          effect: NoSchedule
+
+  # The kustomize install created no workflow service account or Role; workflows
+  # ran as their namespace's default account. Kept that way. Clients that want
+  # the chart's argo-workflow account and Role per namespace turn this on and
+  # list controller.workflowNamespaces.
+  workflow:
+    serviceAccount:
+      create: false
+    rbac:
+      create: false
+
+  controller:
+    # The kustomize install's service account and ConfigMap names, so the
+    # account's existing bindings and the ConfigMap's contents carry over.
+    serviceAccount:
+      create: true
+      name: argo
+    configMap:
+      create: true
+      name: workflow-controller-configmap
+    priorityClassName: workflow-controller
+    # Placement, as every core component does it: only on nodes labelled
+    # sku=<sku>, tolerating that sku's taint. Change both together.
+    affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: sku
+                  operator: In
+                  values: [general]
+    tolerations:
+      - key: sku
+        operator: Equal
+        value: general
+        effect: NoSchedule
+
+  server:
+    enabled: true
+    # Plain HTTP: Traefik terminates TLS with the zone certificate.
+    secure: false
+    # The UI uses the server's own service account, as before
+    # (--auth-mode=server). Anyone who can reach the host can act as argo-server.
+    authModes: [server]
+    # Same flags the kustomize install passed.
+    extraArgs:
+      - --insecure-skip-verify=true
+    logging:
+      level: debug
+    serviceType: ClusterIP
+    servicePort: 2746
+    # The port's name as before.
+    servicePortName: web
+    affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: sku
+                  operator: In
+                  values: [general]
+    tolerations:
+      - key: sku
+        operator: Equal
+        value: general
+        effect: NoSchedule
+    # The routes are this chart's own (templates/ui-routes.yaml).
+    ingress:
+      enabled: false

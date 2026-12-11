@@ -1,0 +1,73 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Vendor defaults for Azure Service Operator v2, the first layer above the
+# upstream chart's own.
+#
+# Layering, last wins (see render-component):
+#   upstream chart defaults
+#   -> this file
+#   -> the client's values.<environment>.yaml and values.<cluster>.yaml (in
+#      this folder of their core-stack repo; never shipped or overwritten)
+#   -> global.gom.*, aso.azureTenantID and aso.azureSubscriptionID set by the
+#      workflow from its inputs
+#
+# The node pool operator: release azure-service-operator in
+# azureserviceoperator-system, running as azureserviceoperator-default, which
+# signs in as <cluster>-aso through workload identity (aksmanager-bootstrap
+# terraform/cluster-identities: a federated credential for that service account,
+# and AKSManagerNodePoolOperator on this cluster -- its agent pools, nothing
+# else about it).
+#
+# CRDs: ASO installs its own at start-up, from crdPattern, rather than in the
+# chart (there are too many for a chart). So only the container service group,
+# and the render's base/crds.yaml holds none of them; a bump upgrades the
+# ones already there, as ASO always does.
+#
+# Needs cert-manager on the cluster first: the chart's webhooks get their
+# serving certificates from a cert-manager Issuer in this namespace.
+
+# Set by the workflow on every render.
+global:
+  gom:
+    cloud: ""        # azure; anything else stops the render
+    cluster: ""      # cluster name, as in the env map
+
+aso:
+  # ManagedClustersAgentPool and the rest of containerservice.azure.com: an
+  # agent pool's owner is its ManagedCluster, referenced by ARM ID (the
+  # nodepools chart), so ASO never manages the cluster itself. And
+  # managedidentity.azure.com: the workload identities and federated
+  # credentials the GUI writes. Its
+  # identity needs AKSManagerAppIdentityOperator for those (REVIEW, 9 Nov 2026:
+  # aksmanager-bootstrap setup and terraform/cluster-identities).
+  # authorization.azure.com: the platform identities' role assignments
+  # (components/platform-identities). What ASO can grant is setup's fixed
+  # list: its RBAC administrator assignment carries an ABAC condition.
+  crdPattern: "containerservice.azure.com/*;managedidentity.azure.com/*;authorization.azure.com/*"
+
+  # Off: the chart would render its settings as a Secret with data, which never
+  # goes in git. templates/controller-settings-externalsecret.yaml makes it.
+  createAzureOperatorSecret: false
+
+  # Workload identity, as <cluster>-aso. The tenant and the cluster's
+  # subscription are set by the workflow, and the client ID comes from the vault.
+  useWorkloadIdentityAuth: true
+  azureTenantID: ""
+  azureSubscriptionID: ""
+
+  # Only the nodepools namespace.
+  azureTargetNamespaces:
+    - nodepools
+
+  # On the system pool with the other add-ons: it is what replaces node pools.
+  tolerations:
+    - key: CriticalAddonsOnly
+      operator: Exists
+  priorityClassName: system-cluster-critical
+
+# The operator's settings Secret, aso-controller-settings.
+controllerSettings:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: cloud-secret-store

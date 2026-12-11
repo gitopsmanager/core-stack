@@ -1,0 +1,101 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Vendor defaults for the ECK operator, the first layer above the upstream
+# chart's own.
+#
+# Layering, last wins (see render-component):
+#   upstream chart defaults
+#   -> this file
+#   -> values-<cloud>.yaml (in this folder)
+#   -> the client's values.<environment>.yaml and values.<cluster>.yaml (in
+#      this folder of their core-stack repo; never shipped or overwritten)
+#   -> global.gom.* set by the workflow from its inputs
+#
+# Reproduces what kmcore's all-in-one operator manifest plus kmtemplate's
+# operator overlay installed: the same names, labels and selector in
+# elastic-system, so a cluster the agent installed can be taken over.
+
+global:
+  gom:
+    cloud: ""        # aws | azure: picks the default-retain StorageClass
+    cluster: ""      # cluster name, as in the env map
+    # A local test cluster (k3s; examples/k3s). Set by the render on a runner
+    # with GOM_LOCAL_CLUSTER=true, never by hand: default-retain is then k3s's
+    # local-path provisioner.
+    local: false
+
+  # The upstream chart's own switch for generating Elastic's all-in-one
+  # manifest, which is what kmcore applied. It sets the names and the
+  # selector the agent's install has: StatefulSet selector
+  # control-plane: elastic-operator (the chart's normal mode uses
+  # app.kubernetes.io/name + instance, and a StatefulSet selector is
+  # immutable), webhook elastic-webhook.k8s.elastic.co, service
+  # elastic-webhook-server, secret elastic-webhook-server-cert. Rendered with
+  # it, the chart matches kmcore's eck_operator.yaml except for two added
+  # metadata labels (helm.sh/chart, app.kubernetes.io/managed-by). Don't turn
+  # it off on a cluster the agent installed.
+  manifestGen: true
+
+# The StorageClass the Elasticsearch volumes use (eck-stack's
+# storageClassName). Byte-identical to kmtemplate's
+# operator/overlays/default-retain-<cloud>.yaml and to what the app creates
+# (kubeapi.create_retain_storage_class): a StorageClass's provisioner,
+# parameters, reclaimPolicy and volumeBindingMode cannot change, so a class
+# that differs rejects the apply. Turn it off on a cluster whose existing
+# default-retain was made differently (an AWS one from before encryption was
+# added, for example): the sync would fail on the immutable fields. Existing
+# volumes are not affected either way.
+#
+# The plain "default" class is not ECK's and is not managed here.
+defaultRetainStorageClass:
+  enabled: true
+
+eck-operator:
+  # Same name in every object as the all-in-one manifest.
+  nameOverride: elastic-operator
+  fullnameOverride: elastic-operator
+
+  # CRDs from the chart (the eck-operator-crds subchart), identical in spec to
+  # kmcore's eck_crds.yaml. Argo CD applies them server-side: they are larger
+  # than the client-side annotation limit.
+  installCRDs: true
+
+  # Kept as the all-in-one manifest had it, so the operator's config differs
+  # from the agent's only in the webhook lines below.
+  telemetry:
+    distributionChannel: all-in-one
+
+  # The admission webhook is ON, as kmcore's all-in-one manifest installs it:
+  # webhook elastic-webhook.k8s.elastic.co (failurePolicy Ignore), Service
+  # elastic-webhook-server, and the operator managing its own certificate
+  # (manageCerts, the chart's default; manage-webhook-certs is then left out
+  # of the operator's config, as in kmcore's).
+  #
+  # The operator writes the certificate on the cluster, so nothing is in git:
+  #   - the chart renders the Secret elastic-webhook-server-cert EMPTY (no
+  #     data), which render-component allows; the operator's pod mounts it
+  #     and the operator fills it;
+  #   - the operator writes the CA into the webhook configuration's caBundle.
+  # eck-operator.yml passes Argo CD ignoreDifferences for both, or Argo CD
+  # would report drift and every install or upgrade sync would wipe them.
+  webhook:
+    enabled: true
+    manageCerts: true
+    failurePolicy: Ignore
+
+  # Placement: the operator runs on general nodes, as kmtemplate's operator
+  # overlay put it (kmcore's operator defaults: sku general). Change both
+  # together.
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: sku
+                operator: In
+                values: [general]
+  tolerations:
+    - key: sku
+      operator: Equal
+      value: general
+      effect: NoSchedule

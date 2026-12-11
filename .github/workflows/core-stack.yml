@@ -1,0 +1,1293 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# The whole core stack on a NEW cluster, in dependency order: a create-only
+# reference. It never upgrades: running it again over an installed cluster
+# moves every component at once, with none of the upgrade steps (docs/upgrading.md).
+# Real creates and upgrades are orchestrated by the GitOps Manager GUI, one
+# component workflow at a time.
+#
+# GENERATED: edits made here are lost at the next release. Each job is a
+# component workflow, so any one can also be run on its own.
+#
+#   (Argo CD: installed by Terraform with the cluster)
+#   The node pool operator, when install_node_pool_operator or platform_identities
+#   is on: ACK eks-controller -> iam-controller (AWS); cert-manager -> Azure Service
+#   Operator (Azure) -> the platform components' identities (platform_identities)
+#   External Secrets -> Argo CD (its own Application, no web UI yet)
+#     -> AWS Load Balancer Controller (AWS), external-dns
+#       -> Traefik
+#         -> Argo CD again, with its web UI routes (argo-cd-routes)
+#           -> everything else, only once those are healthy: cluster autoscaler (AWS),
+#              metrics-server (off by default), kube-state-metrics, Headlamp, Argo Workflows,
+#              RedisInsight, ARC controller -> runner sets, AKS node termination handler
+#              (Azure), ECK operator -> the Elastic stack
+#
+# A job that is switched off or is for the other cloud is skipped, and the jobs
+# after it still run; a job that fails stops everything that needs it.
+name: core-stack
+
+on:
+  workflow_call:
+    inputs:
+      runs_on:
+        type: string
+        required: true
+      core_stack_repo:
+        description: owner/name of this repo.
+        type: string
+        required: true
+      core_stack_ref:
+        description: Tag or commit of this repo to install from. Pin it.
+        type: string
+        required: true
+      cloud:
+        description: aws (anything else stops the render)
+        type: string
+        required: true
+      environment:
+        type: string
+        required: true
+      cluster:
+        type: string
+        required: true
+      aws_region:
+        type: string
+        required: false
+        default: ""
+      aws_auth:
+        type: string
+        required: false
+        default: ambient
+      aws_role_arn:
+        type: string
+        required: false
+        default: ""
+      azure_auth:
+        type: string
+        required: false
+        default: identity
+      azure_client_id:
+        type: string
+        required: false
+        default: ""
+      azure_tenant_id:
+        type: string
+        required: false
+        default: ""
+      azure_subscription_id:
+        type: string
+        required: false
+        default: ""
+      azure_resource_group:
+        type: string
+        required: false
+        default: ""
+      gcp_auth:
+        description: 'Google Cloud. ambient: the runner''s own service account (GitOps Manager''s runners). oidc: Workload Identity Federation from GitHub (gcp_workload_identity_provider, gcp_service_account).'
+        type: string
+        required: false
+        default: ambient
+      gcp_project:
+        description: Google Cloud. The cluster's project.
+        type: string
+        required: false
+        default: ""
+      gcp_location:
+        description: Google Cloud. The cluster's location (region or zone).
+        type: string
+        required: false
+        default: ""
+      gcp_workload_identity_provider:
+        description: Google Cloud. With gcp_auth=oidc, the Workload Identity provider (projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>).
+        type: string
+        required: false
+        default: ""
+      gcp_service_account:
+        description: Google Cloud. With gcp_auth=oidc, the service account to act as.
+        type: string
+        required: false
+        default: ""
+      cd_repo:
+        type: string
+        required: true
+      cd_branch:
+        type: string
+        required: false
+        default: main
+      cd_app_client_id:
+        type: string
+        required: false
+        default: ""
+      requested_by:
+        type: string
+        required: false
+        default: ""
+      request_id:
+        type: string
+        required: false
+        default: ""
+      aso_client_id:
+        description: Not used. The client ID comes from the vault; kept so stack files that record it still resolve.
+        type: string
+        required: false
+        default: ""
+      secrets_role_arn:
+        description: AWS. EKSManagerAgentRole in the shared services account, External Secrets' hop (the external-secrets component's own input).
+        type: string
+        required: false
+        default: ""
+      key_vault_name:
+        description: Azure. The vault External Secrets reads (its identity gets Key Vault Secrets User on it).
+        type: string
+        required: false
+        default: ""
+      dns_zone:
+        description: The cluster's DNS zone (external-dns's identity gets the zone contributor role on it, Azure).
+        type: string
+        required: false
+        default: ""
+      dns_zone_subscription_id:
+        description: Azure. The zone's subscription, when not the cluster's.
+        type: string
+        required: false
+        default: ""
+      dns_zone_resource_group:
+        description: Azure. The zone's resource group.
+        type: string
+        required: false
+        default: ""
+      dns_zone_type:
+        description: Azure. private (default) or public.
+        type: string
+        required: false
+        default: private
+      secrets_region:
+        description: AWS. Region of the shared services Secrets Manager the secrets are in (SSM /EKSManager/config/shared-services-region), not the cluster's.
+        type: string
+        required: false
+        default: ""
+      aws_identity:
+        description: 'AWS. How the pod gets its AWS credentials: podIdentity (an EKS Pod Identity association made by Terraform at cluster create; here on external-secrets/external-secrets against EKSManager-<cluster>-eso) | irsa (with the component''s role ARN, here eso_role_arn).'
+        type: string
+        required: false
+        default: podIdentity
+      eso_role_arn:
+        description: AWS. The operator's role in the cluster's account. Required with aws_identity=irsa only.
+        type: string
+        required: false
+        default: ""
+      eso_client_id:
+        description: Azure. Client ID of the operator's workload identity. Empty with platform_identities on -- read from Azure.
+        type: string
+        required: false
+        default: ""
+      gcp_secrets_project:
+        description: Google Cloud. The project the secrets are in (Secret Manager); empty means gcp_project.
+        type: string
+        required: false
+        default: ""
+      gcp_eso_service_account:
+        description: Google Cloud. Optional Google service account for the operator (GKE Workload Identity); empty means roles granted to external-secrets/external-secrets directly.
+        type: string
+        required: false
+        default: ""
+      platform_identities:
+        description: Made with platform_identities on, the identity is the operator's (components/platform-identities) and, on Azure, its client ID is read from Azure at render time.
+        type: boolean
+        required: false
+        default: false
+      zone_prefix:
+        description: The zone's prefix, e.g. use-dev. Names the zone certificate in the store.
+        type: string
+        required: true
+      vpc_id:
+        description: The cluster's VPC (AwsVpcId on the cluster row). Passed as --aws-vpc-id.
+        type: string
+        required: false
+        default: ""
+      lbc_role_arn:
+        description: The controller's role. Required with aws_identity=irsa.
+        type: string
+        required: false
+        default: ""
+      webhook_ca_bundle:
+        description: Required. The webhook CA certificate, PEM, as Terraform recorded it in the bootstrap repo (clusters/<cluster>.outputs.json, aws_lbc_webhook_ca_pem). Base64-encoded by the render into every webhook's caBundle.
+        type: string
+        required: false
+        default: ""
+      cost_tag_name:
+        description: 'The installation''s cost tag (the bootstrap''s pinned resource_tag_name, e.g. map-migrated), put on every AWS resource the controller manages -- the Traefik NLB, its target groups and security groups -- through --default-tags. Empty: none.'
+        type: string
+        required: false
+        default: ""
+      cost_tag_value:
+        description: The cost tag's value (resource_tag_value).
+        type: string
+        required: false
+        default: ""
+      external_dns_role_arn:
+        description: AWS. roles.external_dns from hosted-zones.json. Required with aws_identity=irsa.
+        type: string
+        required: false
+        default: ""
+      dns_zone_tenant_id:
+        description: Azure. Tenant written into azure.json. Defaults to azure_tenant_id.
+        type: string
+        required: false
+        default: ""
+      external_dns_client_id:
+        description: Azure. Client ID of the workload identity for kube-system/external-dns.
+        type: string
+        required: false
+        default: ""
+      dns_zone_project:
+        description: Google Cloud. The Cloud DNS zone's project; empty means gcp_project. Its visibility is dns_zone_type (private or public).
+        type: string
+        required: false
+        default: ""
+      gcp_external_dns_service_account:
+        description: Google Cloud. Optional Google service account for kube-system/external-dns (GKE Workload Identity); empty means the role is granted to it directly.
+        type: string
+        required: false
+        default: ""
+      nlb_subnets:
+        description: AWS. The cluster's subnets, one per availability zone, comma-separated.
+        type: string
+        required: false
+        default: ""
+      nlb_security_group:
+        description: AWS. Frontend security group (Name tag). Defaults to <cluster>-nlb-sg.
+        type: string
+        required: false
+        default: ""
+      load_balancer_ip:
+        description: Azure, the internal load balancer's address (the subnet's .100). Google Cloud, optional, a reserved internal address.
+        type: string
+        required: false
+        default: ""
+      cluster_autoscaler_role_arn:
+        description: The autoscaler's role. Required with aws_identity=irsa.
+        type: string
+        required: false
+        default: ""
+      eks_addon_removed:
+        description: AWS. The cluster has no metrics-server EKS add-on. Required to install on AWS.
+        type: boolean
+        required: false
+        default: false
+      allow_azure:
+        description: Azure. Install even though AKS ships its own metrics-server.
+        type: boolean
+        required: false
+        default: false
+      oidc_client_id:
+        description: The Headlamp app registration's client ID. Empty reads it from the store.
+        type: string
+        required: false
+        default: ""
+      oidc_issuer_url:
+        description: e.g. https://login.microsoftonline.com/<tenant>/v2.0. Empty reads it from the store.
+        type: string
+        required: false
+        default: ""
+      oidc_scopes:
+        description: Comma-separated. Empty reads them from the store.
+        type: string
+        required: false
+        default: ""
+      oidc_use_access_token:
+        description: true on AKS, false on EKS. Empty reads it from the store.
+        type: string
+        required: false
+        default: ""
+      oidc_secret_store:
+        description: ClusterSecretStore holding the OIDC document. Defaults to cloud-secret-store. On AWS the document is in the shared services account's Secrets Manager, which may need a store of its own.
+        type: string
+        required: false
+        default: ""
+      github_org:
+        description: The GitHub organisation, e.g. client. The namespace is arc-<github_org>.
+        type: string
+        required: false
+        default: ""
+      arc_mode:
+        description: 'add: this organisation''s release and arc_instances (none: the defaults). all: every organisation and instance already in the CD repo, plus this organisation''s defaults the first time.'
+        type: string
+        required: false
+        default: all
+      arc_instances:
+        description: 'arc_mode add. A JSON list of instances, each {"kind": "build"|"deploy", "name", "group", "labels" (comma-separated), "minRunners", "maxRunners", "sku"}; empty fields come from the values files.'
+        type: string
+        required: false
+        default: ""
+      build_runner_name:
+        description: The default build instance's name (runs-on), for a first install. Defaults to <cloud>-linux-self-hosted-build-runner.
+        type: string
+        required: false
+        default: ""
+      deploy_runner_name:
+        description: The default deploy instance's name (runs-on), for a first install. Defaults to <cloud>-linux-self-hosted-deploy-runner.
+        type: string
+        required: false
+        default: ""
+      runner_group:
+        description: The GitHub runner group the default instances join. Defaults to Default.
+        type: string
+        required: false
+        default: ""
+      arc_push_client_id:
+        description: Azure. Client ID of the <cluster>-arc-push managed identity. Required while the build set is on.
+        type: string
+        required: false
+        default: ""
+      webhook_secret_key:
+        description: The Key Vault secret holding the webhook URL (its name, not the URL). Empty for no webhook.
+        type: string
+        required: false
+        default: ""
+      webhook_channel:
+        description: The Slack channel in the payload. Defaults to "#dev-ops".
+        type: string
+        required: false
+        default: ""
+      webhook_username:
+        description: The Slack user in the payload. Defaults to "@DevOps".
+        type: string
+        required: false
+        default: ""
+      removed_pools:
+        description: The cloud names of the pools this run removes from the file, comma separated; the run waits until they are gone.
+        type: string
+        required: false
+        default: ""
+      verify_timeout_minutes:
+        description: How long to wait for the cloud to settle after the sync.
+        type: number
+        required: false
+        default: 60
+      rollback_on_failure:
+        type: boolean
+        required: false
+        default: true
+      install_aws_load_balancer_controller:
+        description: 'AWS. Install the AWS Load Balancer Controller. Off only where no AWS load balancer can be made (a local test cluster, examples/k3s): Traefik''s Service is then the cluster''s own to serve.'
+        type: boolean
+        required: false
+        default: true
+      install_metrics_server:
+        description: 'Install metrics-server. Off: EKS ships it as an add-on, AKS has it built in.'
+        type: boolean
+        required: false
+        default: false
+      install_headlamp:
+        description: Install Headlamp, then add the cluster's Entra redirect URI.
+        type: boolean
+        required: false
+        default: true
+      install_argo_workflows:
+        description: Install Argo Workflows.
+        type: boolean
+        required: false
+        default: true
+      install_redisinsight:
+        description: Install RedisInsight.
+        type: boolean
+        required: false
+        default: true
+      install_arc:
+        description: Install the GitHub Actions runner controller and runner sets.
+        type: boolean
+        required: false
+        default: true
+      install_aks_node_termination_handler:
+        description: Azure. Install the spot node termination handler.
+        type: boolean
+        required: false
+        default: true
+      install_eck:
+        description: Install the ECK operator and the Elastic stack.
+        type: boolean
+        required: false
+        default: true
+      install_node_pool_operator:
+        description: 'Install the node pool operator (EKS: ACK eks-controller; AKS: cert-manager and Azure Service Operator; GKE: Config Connector), for node pools from the CD repo. Its identity must exist first (components/nodepools/README.md).'
+        type: boolean
+        required: false
+        default: false
+    secrets:
+      cd_app_private_key:
+        required: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  ack-eks-controller:
+    if: ${{ inputs.cloud == 'aws' && (inputs.install_node_pool_operator || inputs.platform_identities) }}
+    uses: ./.github/workflows/ack-eks-controller.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  ack-iam-controller:
+    needs: [ack-eks-controller]
+    if: ${{ !failure() && !cancelled() && inputs.cloud == 'aws' && (inputs.install_node_pool_operator || inputs.platform_identities) }}
+    uses: ./.github/workflows/ack-iam-controller.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  cert-manager:
+    if: ${{ inputs.cloud == 'azure' && (inputs.install_node_pool_operator || inputs.platform_identities) }}
+    uses: ./.github/workflows/cert-manager.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  azure-service-operator:
+    needs: [cert-manager]
+    if: ${{ !failure() && !cancelled() && inputs.cloud == 'azure' && (inputs.install_node_pool_operator || inputs.platform_identities) }}
+    uses: ./.github/workflows/azure-service-operator.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      aso_client_id: ${{ inputs.aso_client_id }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  config-connector:
+    if: ${{ inputs.cloud == 'gcp' && inputs.install_node_pool_operator }}
+    uses: ./.github/workflows/config-connector.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  platform-identities:
+    needs: [ack-iam-controller, azure-service-operator]
+    if: ${{ !failure() && !cancelled() && inputs.platform_identities && inputs.cloud != 'gcp' }}
+    uses: ./.github/workflows/platform-identities.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      secrets_role_arn: ${{ inputs.secrets_role_arn }}
+      key_vault_name: ${{ inputs.key_vault_name }}
+      dns_zone: ${{ inputs.dns_zone }}
+      dns_zone_subscription_id: ${{ inputs.dns_zone_subscription_id }}
+      dns_zone_resource_group: ${{ inputs.dns_zone_resource_group }}
+      dns_zone_type: ${{ inputs.dns_zone_type }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  external-secrets:
+    needs: [platform-identities]
+    if: ${{ !failure() && !cancelled() }}
+    uses: ./.github/workflows/external-secrets.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      secrets_region: ${{ inputs.secrets_region }}
+      aws_identity: ${{ inputs.aws_identity }}
+      eso_role_arn: ${{ inputs.eso_role_arn }}
+      secrets_role_arn: ${{ inputs.secrets_role_arn }}
+      key_vault_name: ${{ inputs.key_vault_name }}
+      eso_client_id: ${{ inputs.eso_client_id }}
+      gcp_secrets_project: ${{ inputs.gcp_secrets_project }}
+      gcp_eso_service_account: ${{ inputs.gcp_eso_service_account }}
+      platform_identities: ${{ inputs.platform_identities }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  argo-cd:
+    needs: [external-secrets]
+    if: ${{ !failure() && !cancelled() }}
+    uses: ./.github/workflows/argo-cd.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      dns_zone: ${{ inputs.dns_zone }}
+      zone_prefix: ${{ inputs.zone_prefix }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+      web_ui: false
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  aws-load-balancer-controller:
+    needs: [argo-cd]
+    if: ${{ !failure() && !cancelled() && inputs.cloud == 'aws' && inputs.install_aws_load_balancer_controller }}
+    uses: ./.github/workflows/aws-load-balancer-controller.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      vpc_id: ${{ inputs.vpc_id }}
+      aws_identity: ${{ inputs.aws_identity }}
+      lbc_role_arn: ${{ inputs.lbc_role_arn }}
+      webhook_ca_bundle: ${{ inputs.webhook_ca_bundle }}
+      cost_tag_name: ${{ inputs.cost_tag_name }}
+      cost_tag_value: ${{ inputs.cost_tag_value }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  external-dns:
+    needs: [argo-cd]
+    if: ${{ !failure() && !cancelled() }}
+    uses: ./.github/workflows/external-dns.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      dns_zone: ${{ inputs.dns_zone }}
+      aws_identity: ${{ inputs.aws_identity }}
+      external_dns_role_arn: ${{ inputs.external_dns_role_arn }}
+      dns_zone_tenant_id: ${{ inputs.dns_zone_tenant_id }}
+      dns_zone_subscription_id: ${{ inputs.dns_zone_subscription_id }}
+      dns_zone_resource_group: ${{ inputs.dns_zone_resource_group }}
+      dns_zone_type: ${{ inputs.dns_zone_type }}
+      external_dns_client_id: ${{ inputs.external_dns_client_id }}
+      dns_zone_project: ${{ inputs.dns_zone_project }}
+      gcp_external_dns_service_account: ${{ inputs.gcp_external_dns_service_account }}
+      platform_identities: ${{ inputs.platform_identities }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  traefik:
+    needs: [aws-load-balancer-controller, external-dns]
+    if: ${{ !failure() && !cancelled() }}
+    uses: ./.github/workflows/traefik.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      dns_zone: ${{ inputs.dns_zone }}
+      zone_prefix: ${{ inputs.zone_prefix }}
+      nlb_subnets: ${{ inputs.nlb_subnets }}
+      nlb_security_group: ${{ inputs.nlb_security_group }}
+      load_balancer_ip: ${{ inputs.load_balancer_ip }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  argo-cd-routes:
+    needs: [traefik, external-dns]
+    if: ${{ !failure() && !cancelled() }}
+    uses: ./.github/workflows/argo-cd.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      dns_zone: ${{ inputs.dns_zone }}
+      zone_prefix: ${{ inputs.zone_prefix }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+      web_ui: true
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  cluster-autoscaler:
+    needs: [argo-cd-routes]
+    if: ${{ !failure() && !cancelled() && inputs.cloud == 'aws' }}
+    uses: ./.github/workflows/cluster-autoscaler.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      aws_identity: ${{ inputs.aws_identity }}
+      cluster_autoscaler_role_arn: ${{ inputs.cluster_autoscaler_role_arn }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  metrics-server:
+    needs: [argo-cd-routes]
+    if: ${{ !failure() && !cancelled() && inputs.install_metrics_server }}
+    uses: ./.github/workflows/metrics-server.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      eks_addon_removed: ${{ inputs.eks_addon_removed }}
+      allow_azure: ${{ inputs.allow_azure }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  kube-state-metrics:
+    needs: [argo-cd-routes]
+    if: ${{ !failure() && !cancelled() }}
+    uses: ./.github/workflows/kube-state-metrics.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  headlamp:
+    needs: [argo-cd-routes]
+    if: ${{ !failure() && !cancelled() && inputs.install_headlamp }}
+    uses: ./.github/workflows/headlamp.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      dns_zone: ${{ inputs.dns_zone }}
+      zone_prefix: ${{ inputs.zone_prefix }}
+      oidc_client_id: ${{ inputs.oidc_client_id }}
+      oidc_issuer_url: ${{ inputs.oidc_issuer_url }}
+      oidc_scopes: ${{ inputs.oidc_scopes }}
+      oidc_use_access_token: ${{ inputs.oidc_use_access_token }}
+      oidc_secret_store: ${{ inputs.oidc_secret_store }}
+      secrets_region: ${{ inputs.secrets_region }}
+      secrets_role_arn: ${{ inputs.secrets_role_arn }}
+      key_vault_name: ${{ inputs.key_vault_name }}
+      gcp_secrets_project: ${{ inputs.gcp_secrets_project }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  argo-workflows:
+    needs: [argo-cd-routes]
+    if: ${{ !failure() && !cancelled() && inputs.install_argo_workflows }}
+    uses: ./.github/workflows/argo-workflows.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      dns_zone: ${{ inputs.dns_zone }}
+      zone_prefix: ${{ inputs.zone_prefix }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  redisinsight:
+    needs: [argo-cd-routes]
+    if: ${{ !failure() && !cancelled() && inputs.install_redisinsight }}
+    uses: ./.github/workflows/redisinsight.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      dns_zone: ${{ inputs.dns_zone }}
+      zone_prefix: ${{ inputs.zone_prefix }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  arc-controller:
+    needs: [argo-cd-routes]
+    if: ${{ !failure() && !cancelled() && inputs.install_arc }}
+    uses: ./.github/workflows/arc-controller.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  arc-runner-sets:
+    needs: [arc-controller]
+    if: ${{ !failure() && !cancelled() && inputs.install_arc }}
+    uses: ./.github/workflows/arc-runner-sets.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      zone_prefix: ${{ inputs.zone_prefix }}
+      github_org: ${{ inputs.github_org }}
+      arc_mode: ${{ inputs.arc_mode }}
+      arc_instances: ${{ inputs.arc_instances }}
+      build_runner_name: ${{ inputs.build_runner_name }}
+      deploy_runner_name: ${{ inputs.deploy_runner_name }}
+      runner_group: ${{ inputs.runner_group }}
+      arc_push_client_id: ${{ inputs.arc_push_client_id }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  aks-node-termination-handler:
+    needs: [argo-cd-routes]
+    if: ${{ !failure() && !cancelled() && inputs.cloud == 'azure' && inputs.install_aks_node_termination_handler }}
+    uses: ./.github/workflows/aks-node-termination-handler.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      webhook_secret_key: ${{ inputs.webhook_secret_key }}
+      webhook_channel: ${{ inputs.webhook_channel }}
+      webhook_username: ${{ inputs.webhook_username }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  eck-operator:
+    needs: [argo-cd-routes]
+    if: ${{ !failure() && !cancelled() && inputs.install_eck }}
+    uses: ./.github/workflows/eck-operator.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  eck-stack:
+    needs: [eck-operator, argo-cd-routes]
+    if: ${{ !failure() && !cancelled() && inputs.install_eck }}
+    uses: ./.github/workflows/eck-stack.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      dns_zone: ${{ inputs.dns_zone }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  nodepools:
+    needs: [ack-eks-controller, azure-service-operator, config-connector]
+    if: ${{ !failure() && !cancelled() && inputs.install_node_pool_operator }}
+    uses: ./.github/workflows/nodepools.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+      zone_prefix: ${{ inputs.zone_prefix }}
+      cost_tag_name: ${{ inputs.cost_tag_name }}
+      cost_tag_value: ${{ inputs.cost_tag_value }}
+      removed_pools: ${{ inputs.removed_pools }}
+      verify_timeout_minutes: ${{ inputs.verify_timeout_minutes }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}

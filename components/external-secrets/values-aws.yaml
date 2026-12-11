@@ -1,0 +1,29 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# AWS: Secrets Manager in the shared services account and region.
+#
+# Two hops, because the cluster is in a workload account and the secrets are
+# not:
+#   1. The pod's own credentials, in the cluster's account, from
+#      EKSManager-<cluster>-eso:
+#        podIdentity (default): the EKS Pod Identity association on
+#          external-secrets/external-secrets, made by Terraform at cluster
+#          create. The service account carries no annotation.
+#        irsa: eks.amazonaws.com/role-arn = global.gom.aws.esoRoleArn on the
+#          service account (templates/serviceaccount.yaml).
+#      That role needs only sts:AssumeRole (and sts:TagSession) on the role
+#      in 2.
+#   2. The store's `role` (global.gom.aws.secretsRoleArn), assumed from 1. in
+#      the shared services account, reading /EKSManager/* and
+#      /EKSManagerZones/* in global.gom.aws.region. Its trust must allow 1.
+#
+# TEMPORARY: 2. is EKSManagerAgentRole, which the secrets SCP already exempts.
+# It must move to the dedicated reader, EKSManager-eso-reader, once that role
+# exists and the SCP names it (docs/aws-roles-and-scp.md).
+#
+# Assuming a role in the shared services account avoids a resource policy on
+# every secret and a customer-managed KMS key: secrets encrypted with the
+# default aws/secretsmanager key cannot be read from another account at all.
+# Assuming from a Pod Identity session is role chaining, capped at one hour;
+# the operator re-assumes as it needs to.
+external-secrets: {}

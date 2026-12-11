@@ -1,0 +1,75 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# Example: install or upgrade one component by hand. In your copy of this repo,
+# copy it into `.github/workflows/` as apply-traefik.yml, then Actions ->
+# apply-traefik -> Run workflow.
+#
+# Values that do not change per run come from repository variables; the
+# cluster's own come from inputs.
+#
+# Repository variables: CD_REPO, CD_APP_CLIENT_ID, on AWS optionally
+# AWS_WORKLOAD_ROLE_ARN (a role to assume when the cluster is in another
+# account), and on Azure AZURE_RUNNER_CLIENT_ID, AZURE_TENANT_ID,
+# AZURE_SUBSCRIPTION_ID.
+# Secret: CD_APP_PRIVATE_KEY.
+name: apply-traefik
+
+run-name: "Traefik on ${{ inputs.cluster }} -- requested by ${{ inputs.requested_by || github.actor }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      cloud:
+        type: choice
+        options: [aws, azure]
+      environment:
+        type: string
+      cluster:
+        type: string
+      dns_zone:
+        description: e.g. use-dev.example.com
+        type: string
+      zone_prefix:
+        description: e.g. use-dev
+        type: string
+      region_or_resource_group:
+        description: AWS region, or the AKS resource group
+        type: string
+      nlb_subnets_or_lb_ip:
+        description: AWS subnets (comma-separated, one per AZ), or the Azure load balancer IP
+        type: string
+      requested_by:
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  traefik:
+    uses: ./.github/workflows/traefik.yml
+    with:
+      runs_on: ${{ format('gom-{0}-long', inputs.cloud) }}
+      core_stack_repo: ${{ github.repository }}
+      # This commit holds both the core stack and your values files.
+      core_stack_ref: ${{ github.sha }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      dns_zone: ${{ inputs.dns_zone }}
+      zone_prefix: ${{ inputs.zone_prefix }}
+      aws_region: ${{ inputs.cloud == 'aws' && inputs.region_or_resource_group || '' }}
+      aws_role_arn: ${{ vars.AWS_WORKLOAD_ROLE_ARN }}
+      nlb_subnets: ${{ inputs.cloud == 'aws' && inputs.nlb_subnets_or_lb_ip || '' }}
+      azure_resource_group: ${{ inputs.cloud == 'azure' && inputs.region_or_resource_group || '' }}
+      azure_client_id: ${{ vars.AZURE_RUNNER_CLIENT_ID }}
+      azure_tenant_id: ${{ vars.AZURE_TENANT_ID }}
+      azure_subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      load_balancer_ip: ${{ inputs.cloud == 'azure' && inputs.nlb_subnets_or_lb_ip || '' }}
+      cd_repo: ${{ vars.CD_REPO }}
+      cd_app_client_id: ${{ vars.CD_APP_CLIENT_ID }}
+      requested_by: ${{ inputs.requested_by || github.actor }}
+      request_id: ${{ github.run_id }}
+    secrets:
+      cd_app_private_key: ${{ secrets.CD_APP_PRIVATE_KEY }}

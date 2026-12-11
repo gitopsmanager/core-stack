@@ -1,0 +1,31 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+Renders nothing. Stops the render, before anything is committed, when the
+operator would run anywhere but AKS, under another identity than its
+federated credential names, or act beyond agent pools in the nodepools
+namespace.
+*/ -}}
+{{- $g := .Values.global.gom -}}
+{{- if ne $g.cloud "azure" -}}
+{{- fail (printf "Azure Service Operator is for AKS only (global.gom.cloud azure), got %q; EKS node groups are the ACK eks-controller's" $g.cloud) -}}
+{{- end -}}
+{{- $_ := required "global.gom.cluster is required" $g.cluster -}}
+{{- if ne .Release.Namespace "azureserviceoperator-system" -}}
+{{- fail (printf "Azure Service Operator installs into azureserviceoperator-system, got %q: the federated credential names azureserviceoperator-system/azureserviceoperator-default" .Release.Namespace) -}}
+{{- end -}}
+{{- $a := .Values.aso -}}
+{{- if not $a.useWorkloadIdentityAuth -}}
+{{- fail "aso.useWorkloadIdentityAuth must stay true: the operator signs in as <cluster>-aso, never with a secret" -}}
+{{- end -}}
+{{- if $a.createAzureOperatorSecret -}}
+{{- fail "aso.createAzureOperatorSecret must stay false: the chart would put its settings in git as a Secret with data. controller-settings-externalsecret.yaml makes it." -}}
+{{- end -}}
+{{- $_ := required "aso.azureTenantID is required" $a.azureTenantID -}}
+{{- $_ := required "aso.azureSubscriptionID is required: the cluster's subscription" $a.azureSubscriptionID -}}
+{{- if ne $a.crdPattern "containerservice.azure.com/*;managedidentity.azure.com/*;authorization.azure.com/*" -}}
+{{- fail "aso.crdPattern must stay containerservice.azure.com/*;managedidentity.azure.com/*;authorization.azure.com/*: its identity can change agent pools, workload identities (and their federated credentials) and the role assignments on setup's fixed list, and nothing else" -}}
+{{- end -}}
+{{- if ne (toJson $a.azureTargetNamespaces) (toJson (list "nodepools")) -}}
+{{- fail "aso.azureTargetNamespaces must stay [nodepools]: the operator acts only on the files the GUI writes" -}}
+{{- end -}}

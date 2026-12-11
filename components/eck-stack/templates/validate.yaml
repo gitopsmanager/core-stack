@@ -1,0 +1,57 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+Renders nothing. Stops the render, before anything is committed, when a value
+the stack can't work without is missing, or when a value would put the
+Elasticsearch data at risk.
+*/ -}}
+{{- $g := .Values.global.gom -}}
+{{- if not (has $g.cloud (list "aws" "azure" "gcp")) -}}
+{{- fail (printf "global.gom.cloud must be aws, azure or gcp, got %q" $g.cloud) -}}
+{{- end -}}
+{{- $_ := required "global.gom.cluster is required" $g.cluster -}}
+{{- $_ := required "global.gom.dnsZone is required" $g.dnsZone -}}
+{{- if not (regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+$" (toString .Values.stackVersion)) -}}
+{{- fail (printf "stackVersion must be an exact Elastic version such as 9.5.4, got %q" (toString .Values.stackVersion)) -}}
+{{- end -}}
+{{- range $k := list "elasticsearch" "kibana" "apmServer" "filebeat" "filebeatHttp" "metricbeat" -}}
+{{- $_ := required (printf "names.%s is required: it is the resource's identity" $k) (index $.Values.names $k) -}}
+{{- end -}}
+{{- $_ := required "sku is required: the node label the stack is pinned to" .Values.sku -}}
+{{- range $role := list "master" "data" -}}
+{{- $ns := index $.Values.elasticsearch $role -}}
+{{- /* A count of 0 or less removes the nodeSet's pods and, on scale-down, its volumes. */ -}}
+{{- if not (regexMatch "^[1-9][0-9]*$" (toString $ns.count)) -}}
+{{- fail (printf "elasticsearch.%s.count must be a whole number of at least 1, got %q: scaling a nodeSet to 0 deletes its volumes" $role (toString $ns.count)) -}}
+{{- end -}}
+{{- if not (regexMatch "^[0-9]+(Mi|Gi|Ti)$" (toString $ns.storage.size)) -}}
+{{- fail (printf "elasticsearch.%s.storage.size must be a size such as 10Gi, got %q" $role (toString $ns.storage.size)) -}}
+{{- end -}}
+{{- $_ := required (printf "elasticsearch.%s.storage.storageClassName is required" $role) $ns.storage.storageClassName -}}
+{{- end -}}
+{{- if .Values.ilm.enabled -}}
+{{- $i := .Values.ilm -}}
+{{- range $k, $v := dict "sevenDay.rolloverMaxAge" $i.sevenDay.rolloverMaxAge "sevenDay.warmMinAge" $i.sevenDay.warmMinAge "sevenDay.deleteMinAge" $i.sevenDay.deleteMinAge "apmErrorLogs.rolloverMaxAge" $i.apmErrorLogs.rolloverMaxAge "apmErrorLogs.warmMinAge" $i.apmErrorLogs.warmMinAge "apmErrorLogs.coldMinAge" $i.apmErrorLogs.coldMinAge "apmErrorLogs.deleteMinAge" $i.apmErrorLogs.deleteMinAge "apmErrorLogs.downsampleInterval" $i.apmErrorLogs.downsampleInterval "apmErrorLogs.downsampleWaitTimeout" $i.apmErrorLogs.downsampleWaitTimeout -}}
+{{- if not (regexMatch "^[0-9]+(ms|s|m|h|d)$" (toString $v)) -}}
+{{- fail (printf "ilm.%s must be an Elasticsearch time such as 7d, got %q" $k (toString $v)) -}}
+{{- end -}}
+{{- end -}}
+{{- range $k, $v := dict "sevenDay.rolloverMaxPrimaryShardSize" $i.sevenDay.rolloverMaxPrimaryShardSize "apmErrorLogs.rolloverMaxPrimaryShardSize" $i.apmErrorLogs.rolloverMaxPrimaryShardSize -}}
+{{- if not (regexMatch "^[0-9]+(b|kb|mb|gb|tb)$" (toString $v)) -}}
+{{- fail (printf "ilm.%s must be a size such as 50gb, got %q" $k (toString $v)) -}}
+{{- end -}}
+{{- end -}}
+{{- if not $i.sevenDay.policies -}}
+{{- fail "ilm.sevenDay.policies is empty: set ilm.enabled=false to apply nothing" -}}
+{{- end -}}
+{{- /* The wait has to end before the Job's deadline, or the timeout message is never printed. */ -}}
+{{- if ge (int $i.waitTimeoutSeconds) (int $i.activeDeadlineSeconds) -}}
+{{- fail (printf "ilm.waitTimeoutSeconds (%v) must be less than ilm.activeDeadlineSeconds (%v)" $i.waitTimeoutSeconds $i.activeDeadlineSeconds) -}}
+{{- end -}}
+{{- if and $i.image (not (regexMatch ":[A-Za-z0-9_][A-Za-z0-9_.-]*$" (toString $i.image))) -}}
+{{- fail (printf "ilm.image must be pinned by an exact tag, got %q" (toString $i.image)) -}}
+{{- end -}}
+{{- if and $i.image (hasSuffix ":latest" (toString $i.image)) -}}
+{{- fail "ilm.image must be pinned by an exact tag, not latest" -}}
+{{- end -}}
+{{- end -}}

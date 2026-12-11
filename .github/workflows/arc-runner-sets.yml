@@ -1,0 +1,378 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+# GitHub organisations' self-hosted runners on one cluster, as instances: any
+# number of "build" and "deploy" runner scale sets per organisation, in
+# namespace arc-<org>, registered with the organisation's GitHub App.
+#
+# Each organisation has one release and Argo CD Application,
+# arc-runner-sets-<org> (the GitHub App secret, the zone CA and the runners'
+# service account), and each instance its own, arc-<org>-<name>
+# (tools/arc_instances.py), so deleting one instance (remove-component.yml)
+# leaves the others. Client values: values.<release>.yaml for one release,
+# after values.<environment>.yaml and values.<cluster>.yaml.
+#
+# arc_mode add: the organisation's release and the instances given (none: the
+#   defaults). The GUI's "deploy runners".
+# arc_mode all: every organisation's release and every instance already in the
+#   CD repo, rendered again as each was asked for; the stack file's
+#   organisation gets its defaults the first time. A core stack install or
+#   upgrade, which is how instances follow a new release three times a year.
+#
+# What this workflow sets: the organisation, its GitHub URL and secret, the
+# scale set names and runner group (strings). What it cannot: every value it
+# passes is a string, so the runner counts (numbers), enabling or disabling a
+# set (booleans), runs-on labels, placement and the pod templates (lists) come
+# from the client's values files. The chart stops a render where a count or a
+# switch arrives as a string.
+#
+# CREATE ONLY. A runner change ARC cannot apply in place (labels, a new ARC
+# version) is replace mode: the paid upgrade workflow deletes and recreates
+# the scale sets, and never runs on the runners it is replacing. Do not run
+# this on these runners either: an install that recreates a scale set kills
+# its own job.
+#
+# Before this, on the cluster: Argo CD and its infra project, the External
+# Secrets Operator with its ClusterSecretStore, and the ARC controller
+# (arc-controller.yml: the CRDs and the controller's service account). In the
+# cloud secret store: the organisation's GitHub App secret, which the GUI
+# writes when the App is installed, and the zone certificate. In the cloud:
+# the build runners' push identity, which the agent creates today (AWS: the
+# Pod Identity association for EKSManager-<cluster>-push-ecr; Azure: the
+# federated credential on <cluster>-arc-push), both for
+# arc-<org>/arc-runner-set-gha-rs-no-permission.
+name: arc-runner-sets
+
+on:
+  workflow_call:
+    inputs:
+      runs_on:
+        type: string
+        required: true
+      core_stack_ref:
+        description: Tag or commit of this repo to install from. Pin it.
+        type: string
+        required: true
+      core_stack_repo:
+        description: owner/name of this repo.
+        type: string
+        required: true
+      cloud:
+        description: aws | azure | gcp
+        type: string
+        required: true
+      environment:
+        type: string
+        required: true
+      cluster:
+        type: string
+        required: true
+      zone_prefix:
+        description: The zone's prefix, e.g. use-dev. Names the zone certificate the runners trust.
+        type: string
+        required: true
+      github_org:
+        description: The GitHub organisation, e.g. client. The namespace is arc-<github_org>.
+        type: string
+        required: true
+      arc_mode:
+        description: "add: this organisation's release and arc_instances (none: the defaults). all: every organisation and instance already in the CD repo, plus this organisation's defaults the first time."
+        type: string
+        required: false
+        default: all
+      arc_instances:
+        description: 'arc_mode add. A JSON list of instances, each {"kind": "build"|"deploy", "name", "group", "labels" (comma-separated), "minRunners", "maxRunners", "sku"}; empty fields come from the values files.'
+        type: string
+        required: false
+        default: ""
+      build_runner_name:
+        description: The default build instance's name (runs-on), for a first install. Defaults to <cloud>-linux-self-hosted-build-runner.
+        type: string
+        required: false
+        default: ""
+      deploy_runner_name:
+        description: The default deploy instance's name (runs-on), for a first install. Defaults to <cloud>-linux-self-hosted-deploy-runner.
+        type: string
+        required: false
+        default: ""
+      runner_group:
+        description: The GitHub runner group the default instances join. Defaults to Default.
+        type: string
+        required: false
+        default: ""
+      # AWS
+      aws_region:
+        type: string
+        required: false
+        default: ""
+      aws_auth:
+        type: string
+        required: false
+        default: ambient
+      aws_role_arn:
+        type: string
+        required: false
+        default: ""
+      # Azure
+      azure_auth:
+        type: string
+        required: false
+        default: identity
+      azure_client_id:
+        type: string
+        required: false
+        default: ""
+      azure_tenant_id:
+        type: string
+        required: false
+        default: ""
+      azure_subscription_id:
+        type: string
+        required: false
+        default: ""
+      azure_resource_group:
+        type: string
+        required: false
+        default: ""
+      gcp_auth:
+        description: "Google Cloud. ambient: the runner's own service account (GitOps Manager's runners). oidc: Workload Identity Federation from GitHub (gcp_workload_identity_provider, gcp_service_account)."
+        type: string
+        required: false
+        default: ambient
+      gcp_project:
+        description: Google Cloud. The cluster's project.
+        type: string
+        required: false
+        default: ""
+      gcp_location:
+        description: Google Cloud. The cluster's location (region or zone).
+        type: string
+        required: false
+        default: ""
+      gcp_workload_identity_provider:
+        description: Google Cloud. With gcp_auth=oidc, the Workload Identity provider (projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>).
+        type: string
+        required: false
+        default: ""
+      gcp_service_account:
+        description: Google Cloud. With gcp_auth=oidc, the service account to act as.
+        type: string
+        required: false
+        default: ""
+      arc_push_client_id:
+        description: Azure. Client ID of the <cluster>-arc-push managed identity. Required while the build set is on.
+        type: string
+        required: false
+        default: ""
+      # CD repo
+      cd_repo:
+        type: string
+        required: true
+      cd_branch:
+        type: string
+        required: false
+        default: main
+      cd_app_client_id:
+        type: string
+        required: false
+        default: ""
+      rollback_on_failure:
+        type: boolean
+        required: false
+        default: true
+      render_only:
+        description: Render, upload the folder as an artifact, and stop (install-component's render_only).
+        type: boolean
+        required: false
+        default: false
+      client_ref:
+        description: Optional, the commit the client's own files are read from (install-component's client_ref).
+        type: string
+        required: false
+        default: ""
+      requested_by:
+        type: string
+        required: false
+        default: ""
+      request_id:
+        type: string
+        required: false
+        default: ""
+    secrets:
+      cd_app_private_key:
+        required: false
+    outputs:
+      commit_sha:
+        value: ${{ jobs.instance.outputs.commit_sha || jobs.organisation.outputs.commit_sha }}
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  # What to render: tools/arc_instances.py over the CD repo's infra/<cluster>/.
+  plan:
+    runs-on: ${{ inputs.runs_on }}
+    timeout-minutes: 10
+    outputs:
+      bases: ${{ steps.plan.outputs.bases }}
+      instances: ${{ steps.plan.outputs.instances }}
+    steps:
+      - name: Check out the core stack
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.core_stack_repo }}
+          ref: ${{ inputs.core_stack_ref }}
+          path: core-stack
+          sparse-checkout: |
+            tools
+            components/arc-runner-sets
+          persist-credentials: false
+
+      - name: Where the CD repo is
+        id: cd
+        env:
+          CD_REPO: ${{ inputs.cd_repo }}
+        run: |
+          case "$CD_REPO" in */*) ;; *) echo "::error::cd_repo must be owner/name, got '$CD_REPO'"; exit 1 ;; esac
+          echo "owner=${CD_REPO%%/*}" >> "$GITHUB_OUTPUT"
+          echo "name=${CD_REPO#*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Token for the CD repo
+        id: cd-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ inputs.cd_app_client_id }}
+          private-key: ${{ secrets.cd_app_private_key }}
+          owner: ${{ steps.cd.outputs.owner }}
+          repositories: ${{ steps.cd.outputs.name }}
+
+      - name: Check out the CD repo
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.cd_repo }}
+          ref: ${{ inputs.cd_branch }}
+          token: ${{ steps.cd-token.outputs.token }}
+          path: cd
+          sparse-checkout: |
+            infra/${{ inputs.cluster }}
+          persist-credentials: false
+
+      - name: Plan
+        id: plan
+        env:
+          CLUSTER: ${{ inputs.cluster }}
+          CLOUD: ${{ inputs.cloud }}
+          MODE: ${{ inputs.arc_mode }}
+          ORG: ${{ inputs.github_org }}
+          ZONE_PREFIX: ${{ inputs.zone_prefix }}
+          PUSH_ID: ${{ inputs.arc_push_client_id }}
+          INSTANCES: ${{ inputs.arc_instances }}
+          BUILD_NAME: ${{ inputs.build_runner_name }}
+          DEPLOY_NAME: ${{ inputs.deploy_runner_name }}
+          GROUP: ${{ inputs.runner_group }}
+        run: |
+          set -euo pipefail
+          # The build set is the subscription's (values-subscription.yaml).
+          build=()
+          [ -f core-stack/components/arc-runner-sets/values-subscription.yaml ] && build=(--build-available)
+          python3 core-stack/tools/arc_instances.py plan --cd-root cd --cluster "$CLUSTER" --cloud "$CLOUD" \
+            --mode "${MODE:-all}" --org "$ORG" --zone-prefix "$ZONE_PREFIX" --arc-push-client-id "$PUSH_ID" \
+            --instances "$INSTANCES" --build-name "$BUILD_NAME" --deploy-name "$DEPLOY_NAME" --group "$GROUP" \
+            "${build[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Each organisation's shared release first: its instances use its secrets
+  # and service account.
+  organisation:
+    needs: plan
+    if: ${{ needs.plan.outputs.bases != '[]' }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        base: ${{ fromJSON(needs.plan.outputs.bases) }}
+    uses: ./.github/workflows/install-component.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      component: arc-runner-sets
+      release: ${{ matrix.base.release }}
+      # Where the agent put them; the chart refuses anything else.
+      namespace: ${{ matrix.base.namespace }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      set_values: ${{ matrix.base.set_values }}
+      set_typed_values: ${{ matrix.base.set_typed_values }}
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+      render_only: ${{ inputs.render_only }}
+      client_ref: ${{ inputs.client_ref }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  # Then every instance, one release and Application each.
+  instance:
+    needs: [plan, organisation]
+    if: ${{ !failure() && !cancelled() && needs.plan.outputs.instances != '[]' }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        instance: ${{ fromJSON(needs.plan.outputs.instances) }}
+    uses: ./.github/workflows/install-component.yml
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      core_stack_repo: ${{ inputs.core_stack_repo }}
+      core_stack_ref: ${{ inputs.core_stack_ref }}
+      component: arc-runner-sets
+      release: ${{ matrix.instance.release }}
+      namespace: ${{ matrix.instance.namespace }}
+      cloud: ${{ inputs.cloud }}
+      environment: ${{ inputs.environment }}
+      cluster: ${{ inputs.cluster }}
+      set_values: ${{ matrix.instance.set_values }}
+      set_typed_values: ${{ matrix.instance.set_typed_values }}
+      # The set's sizes (the client's values.<release>.yaml `sizing` block,
+      # written by the GUI's ARC page) into the pod template's lists.
+      pre_render: components/arc-runner-sets/pre-render.py
+      aws_region: ${{ inputs.aws_region }}
+      aws_auth: ${{ inputs.aws_auth }}
+      aws_role_arn: ${{ inputs.aws_role_arn }}
+      azure_auth: ${{ inputs.azure_auth }}
+      azure_client_id: ${{ inputs.azure_client_id }}
+      azure_tenant_id: ${{ inputs.azure_tenant_id }}
+      azure_subscription_id: ${{ inputs.azure_subscription_id }}
+      azure_resource_group: ${{ inputs.azure_resource_group }}
+      gcp_auth: ${{ inputs.gcp_auth }}
+      gcp_project: ${{ inputs.gcp_project }}
+      gcp_location: ${{ inputs.gcp_location }}
+      gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+      gcp_service_account: ${{ inputs.gcp_service_account }}
+      cd_repo: ${{ inputs.cd_repo }}
+      cd_branch: ${{ inputs.cd_branch }}
+      cd_app_client_id: ${{ inputs.cd_app_client_id }}
+      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+      render_only: ${{ inputs.render_only }}
+      client_ref: ${{ inputs.client_ref }}
+      requested_by: ${{ inputs.requested_by }}
+      request_id: ${{ inputs.request_id }}
+    secrets:
+      cd_app_private_key: ${{ secrets.cd_app_private_key }}

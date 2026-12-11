@@ -1,0 +1,17 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- if .Values.redirectToHttps.enabled }}
+# Referenced by client ingresses as
+# <namespace>-redirect-to-https@kubernetescrd, so it keeps its name.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: redirect-to-https
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    kubernetes.io/ingress.class: traefik-internal
+spec:
+  redirectScheme:
+    scheme: https
+    permanent: true
+{{- end }}

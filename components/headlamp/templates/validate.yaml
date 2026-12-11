@@ -1,0 +1,34 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+Renders nothing. Stops the render, before anything is committed, when a value
+the routes, the certificate or sign-in need is missing: a route to an empty
+host, or a secret looked up under the wrong key, is worse than no render at
+all.
+*/ -}}
+{{- $g := .Values.global.gom -}}
+{{- if not (has $g.cloud (list "aws" "azure" "gcp")) -}}
+{{- fail (printf "global.gom.cloud must be aws, azure or gcp, got %q" $g.cloud) -}}
+{{- end -}}
+{{- if .Values.ui.enabled -}}
+{{- $_ := required "global.gom.cluster is required: it names the UI host and the redirect URI" $g.cluster -}}
+{{- $_ := required "global.gom.dnsZone is required: it names the UI host and the redirect URI" $g.dnsZone -}}
+{{- end -}}
+{{- if and .Values.zoneCert.enabled (not .Values.zoneCert.remoteKey) -}}
+{{- $_ := required "global.gom.zonePrefix is required: it names the zone certificate" $g.zonePrefix -}}
+{{- end -}}
+{{- /* The client secret is never a value: it would land in git. */ -}}
+{{- if .Values.oidc.clientSecret -}}
+{{- fail "oidc.clientSecret must not be set: the client secret is read from the store only" -}}
+{{- end -}}
+{{- if and .Values.oidc.useAccessToken (not (has (toString .Values.oidc.useAccessToken) (list "true" "false"))) -}}
+{{- fail (printf "oidc.useAccessToken must be true or false, got %q" (toString .Values.oidc.useAccessToken)) -}}
+{{- end -}}
+{{- /* The Deployment reads headlamp-oidc by that name. */ -}}
+{{- if ne .Values.oidc.secretName "headlamp-oidc" -}}
+{{- fail "oidc.secretName must stay headlamp-oidc: the Deployment's env and volume name it" -}}
+{{- end -}}
+{{- $sc := .Values.headlamp.config.oidc.secret -}}
+{{- if $sc.create -}}
+{{- fail "headlamp.config.oidc.secret.create must stay false: it renders a plain Secret" -}}
+{{- end -}}

@@ -1,0 +1,22 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+{{- /*
+Renders nothing. Stops the render, before anything is committed, when the
+pools were not resolved (pre-render.py did not run) or were resolved for
+another cluster, cloud or namespace.
+*/ -}}
+{{- $g := .Values.global.gom -}}
+{{- if not (has $g.cloud (list "aws" "azure" "gcp")) -}}
+{{- fail (printf "node pools from the CD repo are for aws, azure and gcp, got %q" $g.cloud) -}}
+{{- end -}}
+{{- $_ := required "global.gom.cluster is required" $g.cluster -}}
+{{- if ne .Release.Namespace "nodepools" -}}
+{{- fail (printf "node pools render into nodepools, got %q: the operators watch that namespace only" .Release.Namespace) -}}
+{{- end -}}
+{{- $r := .Values.resolved -}}
+{{- if not $r.cloud -}}
+{{- fail "resolved is empty: components/nodepools/pre-render.py must run before the render (nodepools.yml passes it as pre_render)" -}}
+{{- end -}}
+{{- if or (ne $r.cloud $g.cloud) (ne $r.cluster $g.cluster) -}}
+{{- fail (printf "resolved is for %s/%s, not %s/%s" $r.cloud $r.cluster $g.cloud $g.cluster) -}}
+{{- end -}}
