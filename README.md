@@ -26,10 +26,151 @@ stack, mainly for its explicit patent grant, and because it requires changes
 to be marked. Every file carries its licence as an SPDX header, and only
 Apache-2.0 files are published to the public repos.
 
-> **Status: first draft, 28 Oct 2026. Nothing here has run in GitHub Actions.**
-> What has been tested locally is listed under [Tested](#tested).
+> **Alpha.** These workflows are new. They are built from the GitOps Manager
+> agent, which installs and upgrades the same stack on AWS and Azure today.
+> k3s has been run end to end; the cloud paths have not yet. What has been
+> tested locally is listed under [Tested](#tested).
 
 ## Installing a cluster
+
+Pick where the cluster runs. Everything that makes a cloud cluster is in that
+cloud's bootstrap repo. k3s has no bootstrap repo: its setup is here, in
+[`examples/k3s`](examples/k3s).
+
+### k3s, on your own PC
+
+No cloud account, and you stay in this repo. Each step links to its full
+instructions in [examples/k3s/README.md](examples/k3s/README.md). The
+commands use `client/client-core-stack` and `client/client-cd` for your two
+repos: edit as needed.
+
+1. **[Get the PC ready](examples/k3s/README.md#what-you-need).** The script
+   installs the tools and podman. You must accept mkcert, which makes a
+   certificate authority on your PC and adds it to the PC's trusted list.
+
+   Windows, in PowerShell:
+
+   ```powershell
+   .\examples\k3s\prereqs.ps1 -Install
+   ```
+
+   macOS:
+
+   ```bash
+   bash examples/k3s/prereqs-macos.sh --install
+   ```
+
+   Linux with apt:
+
+   ```bash
+   bash examples/k3s/prereqs-linux.sh --install
+   ```
+
+   Everything from here on runs in Bash (Git Bash on Windows), from the top
+   folder of your copy of this repo.
+
+2. **[Write the stack file](examples/k3s/README.md#1-the-stack-file).** Copy
+   the example:
+
+   ```bash
+   cp stacks/example-k3s.json stacks/k3s-local.json
+   ```
+
+   Edit `stacks/k3s-local.json` and set your CD repo:
+
+   ```json
+   "cd_repo": "client/client-cd",
+   ```
+
+   Commit and push:
+
+   ```bash
+   git add stacks/k3s-local.json
+   git commit -m "k3s-local stack file"
+   git push
+   ```
+
+3. **[Fill the image cache](examples/k3s/README.md#2-fill-the-image-cache).**
+   Several GB; let it finish before the next step.
+
+   ```bash
+   bash examples/k3s/image-cache.sh fill --release 2026Q3
+   ```
+
+4. **[Run the setup](examples/k3s/README.md#3-run-the-setup).** It starts k3s
+   in one podman container, creates the GitHub App the workflows write your
+   CD repo with (two clicks in the browser), installs Argo CD and starts a
+   runner.
+
+   ```bash
+   bash examples/k3s/setup.sh \
+     --core-stack-repo client/client-core-stack \
+     --cd-repo client/client-cd \
+     --org client
+   ```
+
+5. **[Add the App's two lines](examples/k3s/README.md#4-the-apps-two-lines).**
+   The setup prints them. Put them in `stacks/k3s-local.json`, with your own
+   client ID:
+
+   ```json
+   "cd_app_client_id": "Iv23liXXXXXXXXXXXXXX",
+   "cd_app_key_secret": "CD_APP_PRIVATE_KEY_LOCAL"
+   ```
+
+   Commit and push:
+
+   ```bash
+   git add stacks/k3s-local.json
+   git commit -m "k3s-local: the App's client ID"
+   git push
+   ```
+
+6. **[Install the stack](examples/k3s/README.md#5-install-the-stack).** It
+   installs every component, then the example app.
+
+   On GitHub, in your copy of this repo: **Actions** -> **install-core-stack**
+   -> **Run workflow**, and type the cluster's name:
+
+   ```
+   k3s-local
+   ```
+
+   Or from the command line:
+
+   ```bash
+   gh workflow run install-core-stack.yml --repo client/client-core-stack -f cluster=k3s-local
+   ```
+
+7. **[Open it](examples/k3s/README.md#6-open-it).** The run's summary lists
+   the addresses. The example app:
+
+   ```
+   https://k3s-local-python-hello-python-hello.k3s.localhost
+   ```
+
+Behind a corporate firewall podman may not be able to pull images. See
+[Behind a corporate firewall](examples/k3s/README.md#behind-a-corporate-firewall).
+
+### AWS, Azure and Google Cloud
+
+The stack installs on a cluster that exists. Build the cluster with its
+cloud's bootstrap repo first, following that repo's README:
+
+| Cloud | Build the cluster with |
+|---|---|
+| AWS (EKS) | [eksmanager-bootstrap](https://github.com/gitopsmanager/eksmanager-bootstrap#readme) |
+| Azure (AKS) | [aksmanager-bootstrap](https://github.com/gitopsmanager/aksmanager-bootstrap#readme) |
+| Google Cloud (GKE) | [gkemanager-bootstrap](https://github.com/gitopsmanager/gkemanager-bootstrap#readme) |
+
+Then come back here: put the cluster's settings in `stacks/<cluster>.json`
+(see [`stacks/README.md`](stacks/README.md) and the examples) and run
+**install-core-stack** with the cluster's name.
+
+The install needs a runner that can reach the cluster. How the open-source
+path gets one on the clouds is still being decided.
+
+### What the install does
 
 Argo CD is installed by Terraform when the cluster is created
 (`eksmanager-bootstrap` `terraform/create-cluster`, stage `4-platform`): the
@@ -61,10 +202,7 @@ external-secrets               the operator and the ClusterSecretStore cloud-sec
 
 `core-stack.yml` is generated, and each release replaces it.
 
-**To run it:** put the cluster's settings in `stacks/<cluster>.json` (see
-[`stacks/README.md`](stacks/README.md) and the examples), then Actions ->
-**install-core-stack** -> Run workflow with the cluster's name. It installs on
-a new cluster only; it never upgrades one.
+It installs on a new cluster only; it never upgrades one.
 
 ## Components (2026Q3 versions)
 

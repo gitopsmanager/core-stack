@@ -379,6 +379,29 @@ lists them when it ends:
   Headlamp installed again, so use a separate tenant for testing, or keep
   the secrets in a cloud store as well.
 
+## Behind a corporate firewall
+
+Many company networks open HTTPS traffic and sign it again with the company's
+own certificate. Your PC trusts that certificate. podman's machine does not:
+it is a small Linux machine with its own trusted list, so every image pull
+fails with a certificate error.
+
+Give the machine the company's root certificate (ask your IT team for the
+file; `company.crt` here), then refresh its list:
+
+```bash
+podman machine ssh "sudo tee /etc/pki/ca-trust/source/anchors/company.crt" < company.crt
+podman machine ssh "sudo update-ca-trust"
+```
+
+If the company also uses a proxy, set `HTTPS_PROXY` and `HTTP_PROXY` in the
+shell before `podman machine start`; podman passes them to the machine.
+
+This has not been tested, and it may not be the only problem. The runner
+container reaches GitHub from inside podman and has its own trusted list, and
+a firewall may block a registry outright. If you can, use a PC outside the
+company network.
+
 ## When something goes wrong
 
 **One component's job fails.** Fix the cause, then on the run's page choose
