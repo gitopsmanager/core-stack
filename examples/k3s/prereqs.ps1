@@ -21,6 +21,12 @@
   stopped. It never changes a machine that already exists, never edits
   .wslconfig and never signs you in: it says what to run.
 
+  podman's machine runs in WSL 2. When WSL 2 is not installed, -Install
+  installs it (wsl --install --no-distribution). That one command needs an
+  administrator, so Windows asks you to allow it; nothing else in this script
+  does, and the script itself is best run in an ordinary window. Windows then
+  needs a restart before podman's machine can be made.
+
   Run it again at any time. What is already there is left alone. After the
   restart that WSL 2 asks for the first time, run it again.
 
@@ -67,7 +73,6 @@ $tools = @(
   @{ Name = 'kubectl';                             Command = 'kubectl';   Id = 'Kubernetes.kubectl' },
   @{ Name = 'helm';                                Command = 'helm';      Id = 'Helm.Helm' },
   @{ Name = 'terraform';                           Command = 'terraform'; Id = 'Hashicorp.Terraform' },
-  @{ Name = 'gh (GitHub CLI)';                     Command = 'gh';        Id = 'GitHub.cli' },
   @{ Name = 'python';                              Command = 'python';    Id = 'Python.Python.3.13' },
   @{ Name = 'mkcert';                              Command = 'mkcert';    Id = 'FiloSottile.mkcert' }
 )
@@ -125,17 +130,75 @@ if (Test-Tool 'python') {
   }
 }
 
+# --- WSL 2 -------------------------------------------------------------------
+# podman's machine is a WSL 2 distribution, and podman does not install WSL:
+# without it 'podman machine init' fails. Windows ships wsl.exe even when WSL
+# is not installed, so the test is whether it answers, not whether it is there.
+function Test-Wsl {
+  if (-not (Test-Tool 'wsl')) { return $false }
+  & wsl.exe --status *> $null
+  return ($LASTEXITCODE -eq 0)
+}
+
+Write-Host ""
+Write-Host "WSL 2" -ForegroundColor Cyan
+$wslCommand = 'wsl --install --no-distribution'
+$wslReady = Test-Wsl
+if ($wslReady) {
+  Say-Ok "WSL answers"
+} elseif (-not (Test-Tool 'wsl')) {
+  Say-Missing "wsl.exe was not found. podman needs WSL 2, which is part of Windows 10 (2004 or newer) and Windows 11."
+} else {
+  if ($Install) {
+    # Only this one command runs as an administrator. The rest of the script
+    # stays as you: winget and podman put things in your own profile, and an
+    # administrator window opened as another account would put them in its.
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $elevated = ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    $installExit = 1
+    if ($elevated) {
+      Say-Info "Installing WSL 2 ..."
+      & wsl.exe --install --no-distribution
+      $installExit = $LASTEXITCODE
+    } else {
+      Say-Info "Installing WSL 2. Windows asks you to allow it as an administrator; it runs in a window of its own."
+      try {
+        # The window stays open on a failure, so its message can be read.
+        $process = Start-Process -FilePath 'cmd.exe' -Verb RunAs -Wait -PassThru `
+          -ArgumentList '/c', 'wsl.exe --install --no-distribution || (pause & exit /b 1)'
+        $installExit = $process.ExitCode
+      } catch {
+        Say-Info "Windows did not run it as an administrator: $($_.Exception.Message)"
+      }
+    }
+    $wslReady = Test-Wsl
+    if ($wslReady) {
+      Say-Ok "WSL answers"
+    } elseif ($installExit -eq 0) {
+      Say-Missing "WSL 2 was installed and Windows needs a restart. Restart the PC, then run this again."
+    } else {
+      Say-Missing "WSL 2 could not be installed. In PowerShell opened with 'Run as administrator':  $wslCommand   Then restart the PC and run this again."
+    }
+  } else {
+    Say-Missing "WSL 2 is not installed. In PowerShell opened with 'Run as administrator':  $wslCommand   Then restart the PC."
+  }
+}
+
 # --- podman's machine --------------------------------------------------------
 Write-Host ""
 Write-Host "podman" -ForegroundColor Cyan
-if (Test-Tool 'podman') {
+if (-not (Test-Tool 'podman')) {
+  Say-Info "podman is not installed yet; its machine is checked once it is."
+} elseif (-not $wslReady) {
+  Say-Info "podman's machine runs in WSL 2; it is made and checked once WSL 2 is installed."
+} else {
   $machines = @(& podman machine list --format '{{.Name}}' 2>$null | Where-Object { $_ })
   if ($machines.Count -eq 0) {
     if ($Install) {
-      Say-Info "Making podman's machine (rootful). The first time, Windows may install WSL 2 and ask for a restart."
+      Say-Info "Making podman's machine (rootful) ..."
       & podman machine init --rootful
       if ($LASTEXITCODE -ne 0) {
-        Say-Missing "podman machine init did not finish. If Windows asked for a restart, restart and run this again."
+        Say-Missing "podman machine init did not finish (see the message above). Put that right and run this again."
       }
     } else {
       Say-Missing "podman has no machine:  podman machine init --rootful"
@@ -170,19 +233,14 @@ if (Test-Tool 'podman') {
       Say-Missing "podman's machine has $gb GB of memory; 8 GB is the least (16 GB with the Elastic stack). See wslconfig.example."
     }
   }
-} else {
-  Say-Info "podman is not installed yet; its machine is checked once it is."
 }
 
-# --- Sign-ins ----------------------------------------------------------------
-Write-Host ""
-Write-Host "Sign-ins" -ForegroundColor Cyan
-if (Test-Tool 'gh') {
-  & gh auth status --hostname github.com *> $null
-  if ($LASTEXITCODE -eq 0) { Say-Ok "gh is signed in to github.com" }
-  else { Say-Missing "gh is not signed in:  gh auth login" }
-}
+# --- Sign-in -----------------------------------------------------------------
+# GitHub needs none: the setup is given no GitHub sign-in and no token. Only
+# Headlamp's Entra applications need one, to the Azure CLI.
 if (-not $SkipHeadlamp -and (Test-Tool 'az')) {
+  Write-Host ""
+  Write-Host "Sign-in" -ForegroundColor Cyan
   $tenant = (& az account show --query tenantId --output tsv 2>$null)
   if ($LASTEXITCODE -eq 0 -and $tenant) {
     Say-Ok "The Azure CLI is signed in. Headlamp's Entra applications will be made in tenant $tenant"

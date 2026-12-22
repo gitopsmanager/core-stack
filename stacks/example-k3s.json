@@ -1,5 +1,5 @@
 {
-  "$comment": "A local k3s test cluster (examples/k3s). Copy to stacks/k3s-local.json and set cd_repo and cd_app_client_id. The cloud is aws in name only: the runner has GOM_LOCAL_CLUSTER=true, so nothing asks AWS. Region, subnets and role ARNs are placeholders that nothing reads. install_example_app needs the setup run with --image-cache: the registry gom-registry is where the example app's image is loaded.",
+  "$comment": "A local k3s test cluster (examples/k3s). Copy to stacks/k3s-local.json and set cd_repo; the setup prints cd_app_client_id. The App's key is not a GitHub secret here: the workflows read it from the cluster's own secret store, so there is no cd_app_key_secret. The cloud is aws in name only: the runner has GOM_LOCAL_CLUSTER=true, so nothing asks AWS. Region, subnets and role ARNs are placeholders that nothing reads. install_example_app needs the setup run with --image-cache: the registry gom-registry is where the example app's image is loaded.",
   "cluster": "k3s-local",
   "cloud": "aws",
   "environment": "dev",
@@ -9,7 +9,6 @@
   "zone_prefix": "k3s",
   "cd_repo": "client/client-cd",
   "cd_app_client_id": "Iv23liXXXXXXXXXXXXXX",
-  "cd_app_key_secret": "CD_APP_PRIVATE_KEY_LOCAL",
   "secrets_region": "eu-west-1",
   "secrets_role_arn": "arn:aws:iam::111122223333:role/placeholder-not-used",
   "nlb_subnets": "subnet-local",

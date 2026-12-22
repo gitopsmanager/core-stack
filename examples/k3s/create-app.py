@@ -14,45 +14,45 @@ This script makes one and puts it where the stack expects to find it:
      no webhook). The App settings come from app-manifest.json beside this
      script.
   2. It opens a second GitHub page where you install the App on your CD
-     repo, and waits until GitHub shows the App can see it. The App is not
-     installed on your copy of the core-stack repo: the workflows there read
-     their own repo with the token GitHub gives every run, and use the App
-     only to write the CD repo.
-  3. It stores the App in two places:
-       - the Kubernetes Secret "global-cd-repo-secret" in the k3s cluster
-         (App id, installation id, private key, CD repo URL),
-       - the Actions secret CD_APP_PRIVATE_KEY_LOCAL on your core-stack repo
-         (the private key).
-     It then prints the two lines to put in the cluster's stack file: the
-     App's client ID, and the name of that secret.
+     repo, and waits until GitHub shows the App is installed on that repo
+     and on no other. An installation on all repositories, or on any other
+     repo, is not accepted: it says what it found and waits for you to change
+     it. The App is not installed on your copy of the core-stack repo: the
+     workflows there read their own repo with the token GitHub gives every
+     run, and use the App only to write the CD repo.
+  3. It stores the App in one place: the Kubernetes Secret
+     "global-cd-repo-secret" in the k3s cluster (App id, installation id,
+     private key, CD repo URL). Argo CD reads the CD repo with it, and the
+     workflows, which run on the cluster's own runner, read it there to write
+     the CD repo. Nothing is stored on GitHub.
+     It then prints the line to put in the cluster's stack file: the App's
+     client ID.
 
-It never touches CD_APP_PRIVATE_KEY or CD_APP_CLIENT_ID, the names a real
-cluster's App uses, so a repo that also installs real clusters keeps working.
+It needs no GitHub sign-in and no token: you create and install the App
+yourself in the browser, and from then on it talks to GitHub as that App.
 
 The private key is never printed and never written to a file that outlives
-the run. It is held in memory, sent to kubectl and gh on standard input, and
-kept in one temporary file (readable only by you) while openssl signs with
-it; that file is deleted before the script ends.
+the run. It is held in memory, sent to kubectl on standard input, and kept in
+one temporary file (readable only by you) while openssl signs with it; that
+file is deleted before the script ends.
 
 What you need installed
   - Python 3.11 or newer (standard library only, nothing to pip install)
   - kubectl, pointing at the k3s cluster (or pass --kubeconfig)
-  - gh, the GitHub CLI, already signed in (gh auth login)
   - openssl (it ships with Git for Windows; the script also looks beside git)
 
 Limits
   - It only works against a local k3s TEST cluster. It checks the cluster
     version and stops if the cluster is not k3s.
   - The App is private, and GitHub only lets a private App be installed on
-    the account that owns it. So the CD repo must belong to that account:
-    your own, or the organization given with --org.
+    the account that owns it. So the App is made under the CD repo's owner:
+    your own account, or, with --org, that organization.
   - Corporate networks that inspect HTTPS traffic are not supported.
-  - It never replaces an existing Secret or Actions secret unless you pass
-    --replace.
+  - It never replaces an existing Secret unless you pass --replace.
 
 Examples
-  python create-app.py --core-stack-repo client/client-core-stack --cd-repo client/client-cd
-  python create-app.py --core-stack-repo client/client-core-stack --cd-repo client/client-cd --org client
+  python create-app.py --cd-repo yourname/your-cd
+  python create-app.py --cd-repo client/client-cd --org client
 """
 
 from __future__ import annotations
@@ -80,20 +80,17 @@ from pathlib import Path
 API = "https://api.github.com"
 USER_AGENT = "core-stack-k3s-create-app"
 SECRET_NAME = "global-cd-repo-secret"
-# Not CD_APP_PRIVATE_KEY, which a real cluster's App uses: the stack file's
-# cd_app_key_secret names this one for the local cluster.
-ACTIONS_SECRET_NAME = "CD_APP_PRIVATE_KEY_LOCAL"
 MANIFEST_FILE = "app-manifest.json"
 APP_NAME_MAX = 34  # GitHub's limit for an App name
 HTTP_TIMEOUT = 30  # seconds, every network call
 POLL_SECONDS = 5
 
 EXAMPLES = """examples:
-  python create-app.py --core-stack-repo client/client-core-stack --cd-repo client/client-cd
-  python create-app.py --core-stack-repo client/client-core-stack --cd-repo client/client-cd --org client
-  python create-app.py --core-stack-repo client/client-core-stack --cd-repo client/client-cd --replace
+  python create-app.py --cd-repo yourname/your-cd
+  python create-app.py --cd-repo client/client-cd --org client
+  python create-app.py --cd-repo client/client-cd --org client --replace
 
-Only for a local k3s test cluster. Needs kubectl, gh (signed in) and openssl.
+Only for a local k3s test cluster. Needs kubectl and openssl.
 Corporate networks that inspect HTTPS traffic are not supported.
 """
 
@@ -272,12 +269,10 @@ def find_openssl() -> str | None:
 def find_tools() -> dict:
     tools = {
         "kubectl": shutil.which("kubectl"),
-        "gh": shutil.which("gh"),
         "openssl": find_openssl(),
     }
     hints = {
         "kubectl": "kubectl (the Kubernetes command line)",
-        "gh": "gh (the GitHub CLI, https://cli.github.com)",
         "openssl": "openssl (ships with Git for Windows; looked on PATH and beside git)",
     }
     missing = [hints[name] for name, path in tools.items() if not path]
@@ -374,30 +369,32 @@ class NetworkError(Fail):
     pass
 
 
-def installation_sees(token: str, wanted: set) -> set:
-    """Which of the wanted repos (lower case full names) this token can see."""
-    seen: set = set()
+MAX_LISTED = 300  # repos read from one installation before giving up
+
+
+def installation_repos(token: str) -> list:
+    """The full names of the repos this installation token can see."""
+    names: list = []
     page = 1
-    while True:
+    while len(names) < MAX_LISTED:
         data = github("GET", f"/installation/repositories?per_page=100&page={page}",
                       "listing the repos the App is installed on", token=token)
         repos = (data or {}).get("repositories") or []
-        for repo in repos:
-            name = str(repo.get("full_name", "")).lower()
-            if name in wanted:
-                seen.add(name)
-        if seen == wanted or len(repos) < 100:
-            return seen
+        names.extend(str(repo.get("full_name", "")) for repo in repos)
+        if len(repos) < 100:
+            break
         page += 1
+    return names
 
 
-def find_installation(jwt: str, wanted: set):
-    """Look for an installation that sees every wanted repo.
+def look_at_installations(jwt: str) -> list:
+    """Every installation of the App, as GitHub reports it.
 
-    Returns (installation id or None, the wanted repos seen by the best
-    installation so far).
+    Each is {"id", "account", "selection" ("all" or "selected"), "repos"
+    (full names; not read when the selection is "all"), "url" (the page where
+    the repos are chosen)}.
     """
-    best: set = set()
+    found: list = []
     page = 1
     while True:
         installations = github("GET", f"/app/installations?per_page=100&page={page}",
@@ -406,33 +403,78 @@ def find_installation(jwt: str, wanted: set):
             inst_id = installation.get("id")
             if installation.get("suspended_at") or inst_id is None:
                 continue
-            grant = github("POST", f"/app/installations/{inst_id}/access_tokens",
-                           "getting an installation token", token=jwt) or {}
-            token = grant.get("token")
-            if not token:
-                continue
-            try:
-                seen = installation_sees(token, wanted)
-            finally:
-                # The token was only needed to look; hand it back.
-                try:
-                    github("DELETE", "/installation/token",
-                           "revoking the installation token", token=token)
-                except Fail:
-                    pass
-            if seen == wanted:
-                return inst_id, seen
-            if len(seen) > len(best):
-                best = seen
+            entry = {
+                "id": int(inst_id),
+                "account": str((installation.get("account") or {}).get("login", "")),
+                "selection": str(installation.get("repository_selection", "")),
+                "url": str(installation.get("html_url", "")),
+                "repos": [],
+            }
+            if entry["selection"] != "all":
+                grant = github("POST", f"/app/installations/{inst_id}/access_tokens",
+                               "getting an installation token", token=jwt) or {}
+                token = grant.get("token")
+                if token:
+                    try:
+                        entry["repos"] = installation_repos(token)
+                    finally:
+                        # The token was only needed to look; hand it back.
+                        try:
+                            github("DELETE", "/installation/token",
+                                   "revoking the installation token", token=token)
+                        except Fail:
+                            pass
+            found.append(entry)
         if len(installations) < 100:
-            return None, best
+            return found
         page += 1
 
 
+def judge_installations(found: list, cd_repo: str):
+    """Is the App installed on the CD repo and on nothing else?
+
+    Returns (installation id, the repo's name as GitHub writes it, "") when it
+    is, and (None, None, what is wrong and how to put it right) when not.
+    """
+    if not found:
+        return None, None, f"waiting for the App to be installed on {cd_repo} ..."
+    owner = cd_repo.split("/")[0].lower()
+    here = [f for f in found if f["account"].lower() == owner]
+    elsewhere = [f for f in found if f["account"].lower() != owner]
+    if elsewhere:
+        names = ", ".join(sorted(f["account"] for f in elsewhere))
+        return None, None, (
+            f"the App is installed on another account ({names}). It must be "
+            f"installed on {cd_repo} only: uninstall it there.")
+    entry = here[0]
+    fix = (f"\n  Change it here: {entry['url']}\n"
+           '  Under "Repository access" choose "Only select repositories", '
+           f"tick {cd_repo} only, and Save.")
+    if entry["selection"] == "all":
+        return None, None, (
+            "the App is installed on: All repositories.\n"
+            f"  It must be installed on {cd_repo} only." + fix)
+    wanted = cd_repo.lower()
+    extra = [r for r in entry["repos"] if r.lower() != wanted]
+    match = [r for r in entry["repos"] if r.lower() == wanted]
+    if extra:
+        shown = ", ".join(extra[:5]) + (" ..." if len(extra) > 5 else "")
+        also = "also on" if match else "on"
+        return None, None, (
+            f"the App is installed {also}: {shown}.\n"
+            f"  It must be installed on {cd_repo} only." + fix)
+    if not match:
+        return None, None, (
+            f"the App is installed, but not on {cd_repo}." + fix)
+    return entry["id"], match[0], ""
+
+
 def wait_for_installation(openssl: str, client_id: str, pem: str,
-                          repos: list, timeout_minutes: float) -> int:
-    """Poll GitHub as the App until one installation sees every repo."""
-    wanted = {repo.lower() for repo in repos}
+                          cd_repo: str, timeout_minutes: float):
+    """Poll GitHub as the App until it is installed on the CD repo alone.
+
+    Returns (installation id, the repo's name as GitHub writes it).
+    """
     deadline = time.monotonic() + timeout_minutes * 60
     folder = tempfile.mkdtemp(prefix="create-app-")  # mode 0700
     keyfile = os.path.join(folder, "app.pem")
@@ -456,15 +498,13 @@ def wait_for_installation(openssl: str, client_id: str, pem: str,
 
         last_note = ""
         while True:
-            note = f"waiting for the App to be installed on {' and '.join(repos)} ..."
             try:
-                inst_id, seen = find_installation(build_jwt(client_id, sign), wanted)
+                found = look_at_installations(build_jwt(client_id, sign))
+                inst_id, name, note = judge_installations(found, cd_repo)
                 if inst_id is not None:
-                    return int(inst_id)
-                if seen:
-                    missing = [r for r in repos if r.lower() not in seen]
-                    note = (f"the App is installed, but not yet on "
-                            f"{' or '.join(missing)}; waiting ...")
+                    return int(inst_id), name
+                if found:
+                    note = "Not accepted: " + note + "\n  Checking again as you change it ..."
             except NetworkError as err:
                 note = f"{err}; trying again ..."
             except GitHubError as err:
@@ -480,7 +520,7 @@ def wait_for_installation(openssl: str, client_id: str, pem: str,
             if time.monotonic() >= deadline:
                 raise Fail(
                     f"gave up after {timeout_minutes:g} minutes: the App is not "
-                    f"installed on {' and '.join(repos)}.")
+                    f"installed on {cd_repo} alone.")
             time.sleep(POLL_SECONDS)
     finally:
         for remove, target in ((os.remove, keyfile), (os.rmdir, folder)):
@@ -600,8 +640,8 @@ def load_template() -> dict:
     return template
 
 
-def preflight(kubectl: list, gh: str) -> str:
-    """Check the cluster is k3s and gh is signed in. Returns the gh login."""
+def preflight(kubectl: list) -> None:
+    """Check the cluster is k3s."""
     code, out, err = run(kubectl + ["get", "--raw", "/version"], timeout=30)
     if code != 0:
         raise Fail("kubectl cannot reach the cluster:\n  "
@@ -610,66 +650,30 @@ def preflight(kubectl: list, gh: str) -> str:
         raise Fail("this script is only for a local k3s test cluster; the "
                    "cluster kubectl points at is not k3s.")
 
-    code, out, err = run([gh, "auth", "status", "--hostname", "github.com"],
-                         timeout=30)
-    if code != 0:
-        raise Fail("gh is not signed in to github.com. Run 'gh auth login' "
-                   "first.\n  " + (err or out))
-    return must([gh, "api", "user", "--jq", ".login"],
-                "asking GitHub who is signed in to gh")
 
-
-def canonical_repo(gh: str, repo: str) -> str:
-    code, out, err = run([gh, "api", f"repos/{repo}", "--jq", ".full_name"])
-    if code != 0 or "/" not in out:
-        raise Fail(f"gh cannot see the repo {repo}:\n  "
-                   + (err or out or f"exit code {code}"))
-    return out
-
-
-def check_owner(login: str, org: str | None, repos: list) -> str:
+def check_owner(org: str | None, cd_repo: str) -> str:
     """A private App can only be installed on the account that owns it."""
-    account = org or login
-    for repo in repos:
-        owner = repo.split("/")[0]
-        if owner.lower() == account.lower():
-            continue
-        if org:
-            raise Fail(f"{repo} does not belong to the organization {org}. A "
-                       "private App can only be installed on the account "
-                       "that owns it.")
-        raise Fail(
-            f"{repo} belongs to '{owner}', but the App would be created under "
-            f"your own account '{login}'. A private App can only be installed "
-            f"on the account that owns it. If '{owner}' is an organization, "
-            f"add --org {owner}.")
-    return account
+    owner = cd_repo.split("/")[0]
+    if org and org.lower() != owner.lower():
+        raise Fail(f"{cd_repo} does not belong to the organization {org}. A "
+                   "private App can only be installed on the account that "
+                   "owns it.")
+    return owner
 
 
-def check_nothing_exists(kubectl: list, gh: str, namespace: str,
-                         repo: str, replace: bool) -> None:
-    found = []
-
+def check_nothing_exists(kubectl: list, namespace: str, replace: bool) -> None:
     out = must(kubectl + ["get", "secret", SECRET_NAME, "--namespace", namespace,
                           "--ignore-not-found", "--output", "name"],
                "looking for an existing Kubernetes Secret")
-    if out:
-        found.append(f"the Kubernetes Secret {SECRET_NAME} in namespace {namespace}")
-
-    out = must([gh, "secret", "list", "--repo", repo, "--json", "name"],
-               f"listing the Actions secrets of {repo}")
-    if any(s.get("name", "").upper() == ACTIONS_SECRET_NAME for s in json.loads(out or "[]")):
-        found.append(f"the Actions secret {ACTIONS_SECRET_NAME} on {repo}")
-
-    if not found:
+    if not out:
         return
-    listing = "\n  - ".join(found)
+    what = f"the Kubernetes Secret {SECRET_NAME} in namespace {namespace}"
     if replace:
-        say(f"These already exist and will be replaced (--replace):\n  - {listing}")
+        say(f"This already exists and will be replaced (--replace):\n  - {what}")
         say()
         return
-    raise Fail(f"these already exist:\n  - {listing}\n"
-               "Nothing was changed. Run again with --replace to replace them.")
+    raise Fail(f"this already exists:\n  - {what}\n"
+               "Nothing was changed. Run again with --replace to replace it.")
 
 
 def store_in_cluster(kubectl: list, namespace: str, manifest: dict) -> None:
@@ -685,31 +689,21 @@ def store_in_cluster(kubectl: list, namespace: str, manifest: dict) -> None:
          stdin=json.dumps(manifest).encode("utf-8"))
 
 
-def store_in_repo(gh: str, repo: str, pem: str) -> None:
-    # No --body: gh reads the secret's value from stdin.
-    must([gh, "secret", "set", ACTIONS_SECRET_NAME, "--repo", repo],
-         f"setting the secret {ACTIONS_SECRET_NAME} on {repo}",
-         stdin=pem.encode("utf-8"))
-
-
 def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="create-app.py",
         description=(
             "Create a private GitHub App for a local k3s test cluster, wait "
-            "for you to install it on your CD repo, and store it in the "
-            "cluster and as an Actions secret on your core-stack repo."),
+            "for you to install it on your CD repo and no other, and store "
+            "it in the cluster. Needs no GitHub sign-in."),
         epilog=EXAMPLES,
         formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--core-stack-repo", required=True, type=parse_repo,
-                        metavar="OWNER/NAME",
-                        help="your copy of the core-stack repo, where the "
-                             "workflows run")
     parser.add_argument("--cd-repo", required=True, type=parse_repo,
                         metavar="OWNER/NAME", help="your CD repo")
     parser.add_argument("--org", type=parse_org, metavar="NAME",
-                        help="create the App under this organization "
-                             "(default: your own account)")
+                        help="the CD repo's owner is this organization: the "
+                             "App is created under it (default: the owner is "
+                             "your own account)")
     parser.add_argument("--app-name", metavar="NAME",
                         help="name of the App (default: core-stack-k3s-<owner>)")
     parser.add_argument("--namespace", default="gom-local-secrets",
@@ -725,8 +719,7 @@ def parse_args(argv=None) -> argparse.Namespace:
                         help="do not wait for Enter before opening the "
                              "browser")
     parser.add_argument("--replace", action="store_true",
-                        help="allow replacing a Secret or Actions secret "
-                             "that already exists")
+                        help="allow replacing a Secret that already exists")
     args = parser.parse_args(argv)
     if args.timeout_minutes <= 0:
         parser.error("--timeout-minutes must be more than 0")
@@ -742,18 +735,16 @@ def main(argv=None) -> int:
         # 1. Preflight.
         tools = find_tools()
         template = load_template()
-        gh = tools["gh"]
         kubectl = [tools["kubectl"]]
         if args.kubeconfig:
             kubectl += ["--kubeconfig", args.kubeconfig]
-        login = preflight(kubectl, gh)
-        core_repo = canonical_repo(gh, args.core_stack_repo)
-        cd_repo = canonical_repo(gh, args.cd_repo)
-        account = check_owner(login, args.org, [cd_repo])
+        preflight(kubectl)
+        cd_repo = args.cd_repo
+        account = check_owner(args.org, cd_repo)
         app_name = args.app_name or default_app_name(account)
 
         # 2. Never overwrite silently.
-        check_nothing_exists(kubectl, gh, args.namespace, core_repo, args.replace)
+        check_nothing_exists(kubectl, args.namespace, args.replace)
 
         # 3. Say what the two browser steps will ask, before the browser hides
         # the terminal. This is the only pause; the two steps then follow
@@ -769,7 +760,8 @@ def main(argv=None) -> int:
             + tick)
         for repo in repos:
             say(f"       - {repo}")
-        say('     Then click "Install".')
+        say('     Then click "Install". Any other choice is not accepted: the')
+        say("     App must reach this one repo and nothing else.")
         say()
         if not args.no_prompt:
             try:
@@ -793,17 +785,15 @@ def main(argv=None) -> int:
             webbrowser.open(install_url)
         except Exception:  # noqa: BLE001 - the URL is printed above
             pass
-        installation_id = wait_for_installation(
-            tools["openssl"], app["client_id"], app["pem"], repos,
+        installation_id, cd_repo = wait_for_installation(
+            tools["openssl"], app["client_id"], app["pem"], cd_repo,
             args.timeout_minutes)
-        say(f"The App is installed (installation {installation_id}).")
+        say(f"The App is installed on {cd_repo} and nothing else "
+            f"(installation {installation_id}).")
 
-        # 6. Store it in the cluster.
+        # 6. Store it in the cluster. Nothing is stored on GitHub.
         store_in_cluster(kubectl, args.namespace, build_secret_manifest(
             args.namespace, app["id"], installation_id, app["pem"], cd_repo))
-
-        # 7. Store it on the core-stack repo.
-        store_in_repo(gh, core_repo, app["pem"])
     except KeyboardInterrupt:
         print("\nStopped.", file=sys.stderr)
         leftover(created)
@@ -822,10 +812,10 @@ def main(argv=None) -> int:
     say("Stored in:")
     say(f"  - Kubernetes Secret {SECRET_NAME} in namespace {args.namespace} "
         "(App id, installation id, private key, CD repo URL)")
-    say(f"  - Actions secret {ACTIONS_SECRET_NAME} on {core_repo} (private key)")
-    say("Put these two lines in the cluster's stack file:")
+    say("Nothing is stored on GitHub: the workflows read the App from the "
+        "cluster.")
+    say("Put this line in the cluster's stack file:")
     say(f'  "cd_app_client_id": "{app["client_id"]}",')
-    say(f'  "cd_app_key_secret": "{ACTIONS_SECRET_NAME}"')
     return 0
 
 

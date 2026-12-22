@@ -15,14 +15,43 @@ This is a test cluster. It is not a way to run anything you depend on:
   cluster admin.
 - The "cloud secret store" is a namespace in the cluster itself.
 
+## Your two repos
+
+Everything below is run from a clone of **your own copy** of this repo, so
+make the two repos first. Both go in the same GitHub account or organization,
+and you need admin rights on both.
+
+**1. A private copy of this repo, cloned to your PC.** The workflows run
+there, and the runner on your PC is registered on it. On GitHub, create a new
+**private**, empty repo (no README), for example `client/client-core-stack`.
+Then:
+
+```bash
+git clone https://github.com/gitopsmanager/core-stack.git client-core-stack
+cd client-core-stack
+git remote set-url origin https://github.com/client/client-core-stack.git
+git push -u origin main
+```
+
+Keep it private. A runner on your own PC takes the jobs of the repo it is
+registered on, and on a public repo anyone can open a pull request that
+starts one.
+
+**2. A CD repo.** The stack's rendered files are committed there, and Argo CD
+reads them from it. On GitHub, create a new **private** repo, for example
+`client/client-cd`, and tick **Add a README file** so that it has a first
+commit. Nothing else goes in it.
+
+The setup is given no GitHub sign-in and no token for these. It reads the
+first from the clone it runs in and the second from the stack file, and the
+two things that need your say-so on GitHub (a GitHub App, a runner) you
+approve yourself in the browser.
+
 ## What you need
 
 **Accounts**
 
-- A GitHub account or organization holding two repos, both in the same
-  account: your copy of this repo (the workflows run there) and an empty CD
-  repo (the stack's rendered files are committed there). You need admin
-  rights on both.
+- The two repos above.
 - For Headlamp sign-in: a Microsoft Entra tenant in which you may create
   applications. No Azure subscription is needed. Without one, pass
   `--skip-headlamp` and leave Headlamp out.
@@ -34,7 +63,7 @@ This is a test cluster. It is not a way to run anything you depend on:
 | podman | A **rootful** machine: `podman machine set --rootful` |
 | kubectl, helm | |
 | terraform | 1.11 or newer |
-| gh | Signed in: `gh auth login` |
+| git | Signed in to GitHub well enough to clone and push your copy |
 | python3 | 3.11 or newer |
 | mkcert | Makes the certificate. See [The certificate](#the-certificate) |
 | openssl | Ships with Git for Windows. Only used to create the GitHub App |
@@ -46,7 +75,7 @@ slashes (`c:/git/...`). Bash removes backslashes.
 **Check the PC, or let a script set it up**
 
 One script for each kind of PC checks everything in the table above,
-podman, the two sign-ins, the ports, and that the identity bootstrap is
+podman, the Azure CLI's sign-in, the ports, and that the identity bootstrap is
 checked out next to this repo. Run plainly it changes nothing and prints the
 command for each thing that is missing:
 
@@ -70,8 +99,8 @@ No script can do these for you:
 
 - the restart Windows asks for when it installs WSL 2. Run the script again
   after it.
-- the sign-ins, each in a browser: `gh auth login`, and
-  `az login --allow-no-subscriptions`
+- the Azure CLI's sign-in, in a browser: `az login --allow-no-subscriptions`
+  (not needed with `--skip-headlamp`)
 - on Windows, giving podman more memory (see **Memory and disk** below)
 
 **podman, the first time**
@@ -89,8 +118,11 @@ never used it on this PC:
 | Start it, after every reboot | `podman machine start` |
 | Check it | `podman info --format '{{.Host.Security.Rootless}}'` prints `false` |
 
-On Windows the machine runs in WSL 2, which `podman machine init` offers to
-install if it is missing; that needs one restart of the PC.
+On Windows the machine runs in WSL 2, and podman does not install it:
+without WSL 2, `podman machine init` fails. `.\prereqs.ps1` checks for it,
+and `.\prereqs.ps1 -Install` installs it: Windows asks you to allow that one
+step as an administrator. By hand, in an administrator PowerShell:
+`wsl --install --no-distribution`. Either way it needs one restart of the PC.
 
 **What the setup checks before it makes anything**
 
@@ -101,7 +133,9 @@ It stops with a list, and changes nothing, when any of these is wrong:
   15 GB of disk left
 - port 80, 443 or 6443 on the PC is already in use by something other than
   this cluster
-- `gh` is not signed in, or cannot see one of the two repos
+- your two repos cannot be worked out: the clone's origin is not a repo of
+  yours (or is the public repo itself), the stack file is missing or still
+  has the example's `cd_repo`, or the two repos have different owners
 - the image cache's registry is not running, or is empty (step 2)
 
 **Memory and disk**
@@ -144,17 +178,32 @@ the setup or an install. See [The image cache](#the-image-cache).
 
 ### 3. Run the setup
 
-From a checkout of your copy of this repo:
+From the clone of your copy of this repo:
 
 ```bash
-bash examples/k3s/setup.sh \
-  --core-stack-repo client/client-core-stack \
-  --cd-repo client/client-cd \
-  --org client
+bash examples/k3s/setup.sh
 ```
 
-Leave `--org` out when the repos are in your own account. `--help` lists the
-other options.
+It works out your two repos and shows them before it makes anything, for you
+to confirm:
+
+```
+  Core-stack repo   client/client-core-stack   (from this clone's origin)
+  CD repo           client/client-cd   (from stacks/k3s-local.json)
+  Owner             client, an organization
+```
+
+`--help` lists the options, among them `--core-stack-repo`, `--cd-repo` and
+`--org` for when it cannot work one out.
+
+**What it asks of GitHub, and what it is given.** Nothing is handed to the
+setup: no sign-in, no personal access token. You approve two things yourself
+in the browser, and each can do one thing only:
+
+| | You do | What it can do |
+|---|---|---|
+| The GitHub App | Click **Create GitHub App**, then install it on your CD repo only | Write to that one repo. The setup checks, and does not go on if the App was installed on all repositories or on any other repo |
+| The runner | Copy a registration code from your core-stack repo's **Settings -> Actions -> Runners -> New self-hosted runner** page and paste it | Register a runner on that one repo, for an hour |
 
 For Headlamp sign-in the setup runs `create-headlamp-app.sh` from the
 identity bootstrap. Check out
@@ -165,10 +214,11 @@ with `--identity-bootstrap`.
 The setup checks everything before it makes anything. Then it:
 
 1. Starts k3s and writes its kubeconfig to `~/.gom-k3s/kubeconfig`.
-2. Creates the GitHub App the workflows write your CD repo with. This is the
-   one part that needs you: it says what the two browser pages will ask, you
-   press Enter, click **Create GitHub App**, then install the App on your
-   **CD repo only**.
+2. Creates the GitHub App the workflows write your CD repo with. It says
+   what the two browser pages will ask, you press Enter, click **Create
+   GitHub App**, then install the App on your **CD repo only**: choose **Only
+   select repositories** and tick that one. Any other choice is not accepted;
+   the setup says what it found and waits while you change it.
 3. Creates two Entra applications, `headlamp` and
    `gitopsmanager-headlamp-patch-url`, and restarts k3s so its API server
    accepts their sign-in.
@@ -177,7 +227,10 @@ The setup checks everything before it makes anything. Then it:
    confirm, or for your password. See [The certificate](#the-certificate).
 5. Installs Argo CD with Terraform.
 6. Registers a runner, `k3s-local-runner`, on your core-stack repo and starts
-   it.
+   it. It opens the repo's **New self-hosted runner** page. Nothing on that
+   page has to be run: under **Configure**, copy the code after `--token`
+   (or the whole line) and paste it into the setup. The code is used straight
+   away; if GitHub refuses it, reload the page for a new one and paste that.
 
 It takes about five minutes. It does not install the stack: step 5 does.
 
@@ -187,24 +240,27 @@ applications, the certificate, Argo CD, the runner. A run that stopped part
 way is finished by running it again with the same options. To start from
 nothing instead, [remove it](#removing-it) first.
 
-### 4. The App's two lines
+### 4. The App's line
 
-The setup prints two lines for the stack file, for example:
+The setup prints one line for the stack file, for example:
 
 ```json
 "cd_app_client_id": "Iv23liXXXXXXXXXXXXXX",
-"cd_app_key_secret": "CD_APP_PRIVATE_KEY_LOCAL"
 ```
 
-Put them in `stacks/k3s-local.json`, commit and push.
+Put it in `stacks/k3s-local.json`, commit and push.
+
+The line is not secret: it is the App's public ID. The App's private key is
+not on GitHub at all. The setup stored it in the cluster's own secret store
+(the Secret `global-cd-repo-secret` in `gom-local-secrets`), and the
+workflows, which run on the runner on your PC, read it there each time they
+write to your CD repo. On a real cluster the key is an Actions secret,
+`CD_APP_PRIVATE_KEY`; a local cluster has none and does not use one.
 
 ### 5. Install the stack
 
-```bash
-gh workflow run install-core-stack.yml --repo client/client-core-stack -f cluster=k3s-local
-```
-
-Or use Actions -> install-core-stack -> Run workflow. It installs the
+On GitHub, in your copy of this repo: **Actions** -> **install-core-stack**
+-> **Run workflow**, and type the cluster's name, `k3s-local`. It installs the
 components one after another, each through a pull request to your CD repo
 that Argo CD then syncs. Allow 15 minutes, and 30 or more on a slow
 connection: the Elastic stack's images are large.
@@ -220,8 +276,8 @@ writes the manifests to your CD repo for Argo CD to sync. It then answers at
 
 Its image goes into `gom-registry`, the image cache. The deploy signs in to
 Argo CD with the admin password, which it reads from the cluster's own secret
-store (the Secret `k3s-local-argocd-admin-secret` in `gom-local-secrets`). No
-copy of the password is kept on GitHub.
+store (the Secret `k3s-local-argocd-admin-secret` in `gom-local-secrets`), as
+it reads the GitHub App. No copy of either is kept on GitHub.
 
 ### 6. Open it
 
@@ -355,13 +411,17 @@ The cluster keeps its state. Give it a few minutes to settle.
 ## Removing it
 
 ```bash
-bash examples/k3s/teardown.sh --core-stack-repo client/client-core-stack
+bash examples/k3s/teardown.sh
 ```
 
-This removes the containers, the cluster's volume, the runner's
-registration, the Terraform state and the kubeconfig. It leaves these, and
-lists them when it ends:
+This removes the containers, the cluster's volume, the Terraform state and
+the kubeconfig. It has no GitHub sign-in, so what is on GitHub it leaves, and
+when it ends it offers to open the two pages where you remove them. It
+leaves these, and lists them when it ends:
 
+- **The runner's registration** on your core-stack repo, now offline. Remove
+  it under Settings -> Actions -> Runners. Left there it does no harm: the
+  next setup registers under the same name and takes its place.
 - **The image cache** and the podman network it is on.
 - **mkcert's certificate authority**, still trusted on your PC. Pass
   `--untrust` to take it off the trusted list.

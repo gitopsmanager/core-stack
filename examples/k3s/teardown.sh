@@ -6,16 +6,17 @@
 #
 # Removes the local k3s test cluster that setup.sh made, from this PC:
 #
-#   - the runner's registration on your core-stack repo
 #   - the containers gom-runner and k3s
 #   - the volume k3s-data (the whole cluster: every Secret and every disk)
 #   - the podman network gom-local (kept when the image cache is on it)
 #   - the Terraform state in examples/k3s/terraform
 #   - the cluster's kubeconfig in the work folder
 #
-# It does NOT touch anything outside this PC, and says so at the end:
-# the cluster's folder in your CD repo, the GitHub App, the Actions secret on
-# your core-stack repo, and the two Entra applications.
+# It does NOT touch anything outside this PC, and says so at the end: the
+# runner's registration on your core-stack repo, the GitHub App, the
+# cluster's folder in your CD repo, and the two Entra applications. It has no
+# GitHub sign-in to remove them with. For the first two it opens the GitHub
+# page where you remove them.
 #
 # mkcert's certificate authority stays trusted on this PC, because other things
 # on the PC may use it. --untrust removes it from the trusted list.
@@ -37,6 +38,7 @@ SECRETS_NAMESPACE="gom-local-secrets"
 SAVE_APP_SECRET=""
 ASSUME_YES="false"
 UNTRUST="false"
+OPEN_BROWSER="true"
 
 K3S_CONTAINER="k3s"
 RUNNER_CONTAINER="gom-runner"
@@ -47,12 +49,14 @@ REGISTRY_CONTAINER="gom-registry"
 usage() {
   cat <<'USAGE'
 Usage:
-  teardown.sh --core-stack-repo <owner/name> [options]
+  teardown.sh [options]
 
   --core-stack-repo <owner/name>
                       Your copy of the core-stack repo, where the runner is
-                      registered. Leave it out to skip removing the runner's
-                      registration.
+                      registered, when it is not this clone's origin. Only
+                      used to open the right pages at the end.
+  --no-browser        Do not open the GitHub pages at the end; their
+                      addresses are printed all the same.
   --cluster <name>    The cluster's name (default: k3s-local).
   --save-app-secret <file>
                       Before anything is removed, write the GitHub App's Secret
@@ -84,6 +88,7 @@ while [[ $# -gt 0 ]]; do
     --save-app-secret) need_value "$1" "${2:-}"; SAVE_APP_SECRET="$2"; shift 2 ;;
     --work-dir)        need_value "$1" "${2:-}"; WORK_DIR="$2"; shift 2 ;;
     --untrust)         UNTRUST="true"; shift ;;
+    --no-browser)      OPEN_BROWSER="false"; shift ;;
     --yes)             ASSUME_YES="true"; shift ;;
     -h|--help)         usage; exit 0 ;;
     *) echo "ERROR: Unknown argument: $1" >&2; usage >&2; exit 1 ;;
@@ -96,7 +101,18 @@ if [[ -n "$CORE_STACK_REPO" && ! "$CORE_STACK_REPO" =~ ^[A-Za-z0-9][A-Za-z0-9-]*
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 TF_DIR="$SCRIPT_DIR/terraform"
+
+# The core-stack repo, when it was not given: where this clone came from.
+if [[ -z "$CORE_STACK_REPO" ]] && command -v git >/dev/null 2>&1; then
+  root="$REPO_ROOT"
+  if command -v cygpath >/dev/null 2>&1; then root="$(cygpath -m "$REPO_ROOT")"; fi
+  origin=$(git -C "$root" remote get-url origin 2>/dev/null || true)
+  if [[ "${origin%.git}" =~ github\.com[:/]+([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)/?$ ]]; then
+    CORE_STACK_REPO="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
+  fi
+fi
 KUBECONFIG_FILE="$WORK_DIR/kubeconfig"
 RUNNER_NAME="${CLUSTER}-runner"
 
@@ -121,8 +137,6 @@ if exists_volume "$K3S_VOLUME"; then echo "  - volume $K3S_VOLUME (the whole clu
 if exists_network "$NETWORK" && ! exists_container "$REGISTRY_CONTAINER"; then echo "  - network $NETWORK"; found="true"; fi
 if compgen -G "$TF_DIR/terraform.tfstate*" >/dev/null; then echo "  - the Terraform state in $TF_DIR"; found="true"; fi
 if [[ -f "$KUBECONFIG_FILE" ]]; then echo "  - $KUBECONFIG_FILE"; found="true"; fi
-if [[ -n "$CORE_STACK_REPO" ]]; then echo "  - the runner $RUNNER_NAME registered on $CORE_STACK_REPO, if it is there"; fi
-if [[ -n "$CORE_STACK_REPO" ]]; then echo "  - a repo secret with this cluster's Argo CD password on $CORE_STACK_REPO, if an earlier setup left one"; fi
 if [[ "$UNTRUST" == "true" ]]; then echo "  - mkcert's certificate authority, from this PC's trusted list"; fi
 if [[ "$found" != "true" ]]; then echo "  (nothing of the cluster is on this PC)"; fi
 
@@ -152,40 +166,6 @@ if [[ -n "$SAVE_APP_SECRET" ]]; then
     || { rm -f "$SAVE_APP_SECRET"; error "Could not read global-cd-repo-secret from $SECRETS_NAMESPACE. Nothing was removed."; }
   [[ -s "$SAVE_APP_SECRET" ]] || { rm -f "$SAVE_APP_SECRET"; error "global-cd-repo-secret came back empty. Nothing was removed."; }
   success "Saved to $SAVE_APP_SECRET. It holds the App's private key."
-fi
-
-# --- The runner's registration ------------------------------------------------
-if [[ -n "$CORE_STACK_REPO" ]]; then
-  info "Runner registration on $CORE_STACK_REPO"
-  if ! command -v gh >/dev/null; then
-    warn "gh was not found, so the registration is left. Remove $RUNNER_NAME under the repo's Settings -> Actions -> Runners."
-  else
-    runner_id=$(gh api "repos/$CORE_STACK_REPO/actions/runners" --paginate \
-      --jq ".runners[] | select(.name == \"$RUNNER_NAME\") | .id" 2>/dev/null || true)
-    if [[ -z "$runner_id" ]]; then
-      success "No runner named $RUNNER_NAME is registered."
-    elif gh api --method DELETE "repos/$CORE_STACK_REPO/actions/runners/$runner_id" >/dev/null 2>&1; then
-      success "Removed the runner $RUNNER_NAME."
-    else
-      warn "Could not remove the runner $RUNNER_NAME. Remove it under the repo's Settings -> Actions -> Runners."
-    fi
-  fi
-fi
-
-# --- Argo CD's password on the repo -------------------------------------------
-# An earlier setup.sh copied Argo CD's password to a secret on the repo. It
-# no longer does (a deploy reads the password from the cluster's own secret
-# store); one left from then is removed here with its cluster.
-if [[ -n "$CORE_STACK_REPO" ]] && command -v gh >/dev/null; then
-  ARGOCD_SECRET="ARGOCD_PASSWORD_$(printf '%s' "$CLUSTER" | tr '[:lower:]-' '[:upper:]_')"
-  repo_secrets=$(gh secret list --repo "$CORE_STACK_REPO" --json name --jq '.[].name' 2>/dev/null || true)
-  if grep -qx -- "$ARGOCD_SECRET" <<< "$repo_secrets"; then
-    if gh secret delete "$ARGOCD_SECRET" --repo "$CORE_STACK_REPO" >/dev/null 2>&1; then
-      success "Removed the repo secret $ARGOCD_SECRET."
-    else
-      warn "Could not remove the repo secret $ARGOCD_SECRET. Remove it: gh secret delete $ARGOCD_SECRET --repo $CORE_STACK_REPO"
-    fi
-  fi
 fi
 
 # --- Containers, volume, network ----------------------------------------------
@@ -237,16 +217,56 @@ if [[ "$UNTRUST" == "true" ]]; then
 fi
 
 # --- What is left -------------------------------------------------------------
+RUNNERS_PAGE=""
+APPS_PAGE=""
+if [[ -n "$CORE_STACK_REPO" ]]; then
+  OWNER="${CORE_STACK_REPO%%/*}"
+  RUNNERS_PAGE="https://github.com/$CORE_STACK_REPO/settings/actions/runners"
+  # An organization's Apps and a personal account's are on different pages.
+  # What kind of account a name is, GitHub tells anyone, without a sign-in.
+  owner_kind=""
+  if command -v python3 >/dev/null 2>&1; then
+    owner_kind=$(python3 -c 'import json,sys,urllib.request
+r=urllib.request.Request("https://api.github.com/users/"+sys.argv[1],headers={"Accept":"application/vnd.github+json","User-Agent":"core-stack-k3s-teardown"})
+print(json.load(urllib.request.urlopen(r,timeout=20)).get("type",""))' "$OWNER" 2>/dev/null || true)
+  fi
+  case "$owner_kind" in
+    Organization) APPS_PAGE="https://github.com/organizations/$OWNER/settings/apps" ;;
+    User)         APPS_PAGE="https://github.com/settings/apps" ;;
+  esac
+fi
+
 echo ""
 echo "============================================================"
 echo " The local cluster $CLUSTER is removed from this PC"
 echo "============================================================"
 echo " Left alone, for you to remove if you are finished with them:"
+echo "   - the runner $RUNNER_NAME, still registered on your core-stack repo"
+echo "     and now offline. Remove it under the repo's Settings -> Actions ->"
+echo "     Runners: click the runner, then Remove. Left there, it does no harm:"
+echo "     the next setup registers under the same name and takes its place."
+[[ -z "$RUNNERS_PAGE" ]] || echo "       $RUNNERS_PAGE"
+if [[ -z "$SAVE_APP_SECRET" ]]; then
+  echo "   - the GitHub App (core-stack-k3s-...). Its private key went with the"
+  echo "     cluster, so it has to be deleted before the next setup can make it"
+  echo "     again: open the App, then Advanced -> Delete GitHub App."
+else
+  echo "   - the GitHub App (core-stack-k3s-...). Its Secret was saved to"
+  echo "     $SAVE_APP_SECRET, for setup.sh --app-secret-file. When you are"
+  echo "     finished with it: open the App, then Advanced -> Delete GitHub App."
+fi
+if [[ -n "$APPS_PAGE" ]]; then
+  echo "       $APPS_PAGE"
+else
+  echo "       Your account's or organization's Settings -> Developer settings"
+  echo "       -> GitHub Apps."
+fi
 echo "   - infra/$CLUSTER (the stack) and $CLUSTER/ (the example app and any"
 echo "     app of your own) in your CD repo. Remove the folders and commit,"
 echo "     or the next install finds the old files there."
-echo "   - the GitHub App, and the Actions secret CD_APP_PRIVATE_KEY_LOCAL"
-echo "     on your core-stack repo."
+echo "   - an Actions secret named CD_APP_PRIVATE_KEY_LOCAL or"
+echo "     ARGOCD_PASSWORD_... on your core-stack repo, if a setup older than"
+echo "     this one left it. Nothing reads either any more."
 echo "   - the Entra applications headlamp and"
 echo "     gitopsmanager-headlamp-patch-url, and this cluster's redirect"
 echo "     address on the first one."
@@ -260,8 +280,19 @@ if exists_container "$REGISTRY_CONTAINER"; then
   echo "     $NETWORK, for the next setup.sh. To remove it:"
   echo "     image-cache.sh remove"
 fi
-if [[ -z "$SAVE_APP_SECRET" ]]; then
-  echo " The GitHub App's private key went with the cluster. Before the next"
-  echo " setup, delete the App on GitHub so setup.sh can make it again."
-fi
 echo "============================================================"
+
+# The two GitHub pages, opened for you: this script cannot remove what is on
+# them. Not with --yes or --no-browser, and not without a keyboard.
+if [[ "$OPEN_BROWSER" == "true" && "$ASSUME_YES" != "true" && -t 0 && -n "$RUNNERS_PAGE" ]]; then
+  echo ""
+  read -r -p "Press Enter to open the runner's page${APPS_PAGE:+ and the GitHub Apps page} in your browser, or Ctrl-C to leave them. " _ || true
+  for page in "$RUNNERS_PAGE" "$APPS_PAGE"; do
+    [[ -n "$page" ]] || continue
+    case "$(uname -s)" in
+      MINGW*|MSYS*|CYGWIN*) rundll32.exe url.dll,FileProtocolHandler "$page" >/dev/null 2>&1 || true ;;
+      Darwin)               open "$page" >/dev/null 2>&1 || true ;;
+      *)                    xdg-open "$page" >/dev/null 2>&1 || true ;;
+    esac
+  done
+fi

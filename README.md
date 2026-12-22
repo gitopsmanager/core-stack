@@ -39,12 +39,32 @@ cloud's bootstrap repo. k3s has no bootstrap repo: its setup is here, in
 
 ### k3s, on your own PC
 
-No cloud account, and you stay in this repo. Each step links to its full
-instructions in [examples/k3s/README.md](examples/k3s/README.md). The
-commands use `client/client-core-stack` and `client/client-cd` for your two
-repos: edit as needed.
+No cloud account, and you stay in your copy of this repo. Each step links to
+its full instructions in [examples/k3s/README.md](examples/k3s/README.md).
+The commands use `client/client-core-stack` and `client/client-cd` for your
+two repos: edit as needed.
 
-1. **[Get the PC ready](examples/k3s/README.md#what-you-need).** The script
+The setup is given no GitHub sign-in and no token. You approve two things
+yourself in the browser: a GitHub App that can write to your CD repo and
+nothing else, and a runner on your copy of this repo.
+
+1. **[Make a private copy of this repo and clone it](examples/k3s/README.md#your-two-repos).**
+   The workflows run in your copy, and a runner on your PC is registered on
+   it, so keep it private. On GitHub, create a new private, empty repo, then:
+
+   ```bash
+   git clone https://github.com/gitopsmanager/core-stack.git client-core-stack
+   cd client-core-stack
+   git remote set-url origin https://github.com/client/client-core-stack.git
+   git push -u origin main
+   ```
+
+2. **[Create your CD repo](examples/k3s/README.md#your-two-repos).** On
+   GitHub, a new private repo in the same account or organization, for
+   example `client/client-cd`, with **Add a README file** ticked. The stack's
+   rendered files are committed there.
+
+3. **[Get the PC ready](examples/k3s/README.md#what-you-need).** The script
    installs the tools and podman. You must accept mkcert, which makes a
    certificate authority on your PC and adds it to the PC's trusted list.
 
@@ -69,7 +89,7 @@ repos: edit as needed.
    Everything from here on runs in Bash (Git Bash on Windows), from the top
    folder of your copy of this repo.
 
-2. **[Write the stack file](examples/k3s/README.md#1-the-stack-file).** Copy
+4. **[Write the stack file](examples/k3s/README.md#1-the-stack-file).** Copy
    the example:
 
    ```bash
@@ -90,32 +110,42 @@ repos: edit as needed.
    git push
    ```
 
-3. **[Fill the image cache](examples/k3s/README.md#2-fill-the-image-cache).**
+5. **[Fill the image cache](examples/k3s/README.md#2-fill-the-image-cache).**
    Several GB; let it finish before the next step.
 
    ```bash
    bash examples/k3s/image-cache.sh fill --release 2026Q3
    ```
 
-4. **[Run the setup](examples/k3s/README.md#3-run-the-setup).** It starts k3s
-   in one podman container, creates the GitHub App the workflows write your
-   CD repo with (two clicks in the browser), installs Argo CD and starts a
-   runner.
+6. **[Run the setup](examples/k3s/README.md#3-run-the-setup).** It works out
+   your two repos from the clone and the stack file and shows them, starts
+   k3s in one podman container, installs Argo CD and starts a runner.
 
    ```bash
-   bash examples/k3s/setup.sh \
-     --core-stack-repo client/client-core-stack \
-     --cd-repo client/client-cd \
-     --org client
+   bash examples/k3s/setup.sh
    ```
 
-5. **[Add the App's two lines](examples/k3s/README.md#4-the-apps-two-lines).**
-   The setup prints them. Put them in `stacks/k3s-local.json`, with your own
-   client ID:
+   Twice it needs you in the browser:
+
+   - **The GitHub App** the workflows write your CD repo with. Click
+     **Create GitHub App**, then install it: choose **Only select
+     repositories** and tick your CD repo only. The setup does not go on
+     until the App is installed on that repo and no other.
+   - **The runner.** It opens your copy's **New self-hosted runner** page.
+     Copy the code after `--token` and paste it into the setup. The code can
+     only register a runner on that repo, and only for an hour.
+
+7. **[Add the App's line](examples/k3s/README.md#4-the-apps-line).** The
+   stack file has to say which App writes your CD repo, so the setup prints
+   one line for it. Put it in `stacks/k3s-local.json`, with your own client
+   ID.
+
+   The line is not secret: it is the App's public ID. The App's private key
+   is not on GitHub at all: it stays in the cluster on your PC, where the
+   workflows read it.
 
    ```json
    "cd_app_client_id": "Iv23liXXXXXXXXXXXXXX",
-   "cd_app_key_secret": "CD_APP_PRIVATE_KEY_LOCAL"
    ```
 
    Commit and push:
@@ -126,7 +156,7 @@ repos: edit as needed.
    git push
    ```
 
-6. **[Install the stack](examples/k3s/README.md#5-install-the-stack).** It
+8. **[Install the stack](examples/k3s/README.md#5-install-the-stack).** It
    installs every component, then the example app.
 
    On GitHub, in your copy of this repo: **Actions** -> **install-core-stack**
@@ -136,13 +166,7 @@ repos: edit as needed.
    k3s-local
    ```
 
-   Or from the command line:
-
-   ```bash
-   gh workflow run install-core-stack.yml --repo client/client-core-stack -f cluster=k3s-local
-   ```
-
-7. **[Open it](examples/k3s/README.md#6-open-it).** The run's summary lists
+9. **[Open it](examples/k3s/README.md#6-open-it).** The run's summary lists
    the addresses. The example app:
 
    ```

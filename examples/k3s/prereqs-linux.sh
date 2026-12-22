@@ -17,7 +17,7 @@
 #
 # Where each tool comes from:
 #   git, podman, python3, openssl, mkcert   your distribution's own packages
-#   gh, terraform, kubectl, az              their makers' apt repositories,
+#   terraform, kubectl, az                  their makers' apt repositories,
 #                                           added under /etc/apt/sources.list.d
 #   helm                                    the release from get.helm.sh,
 #                                           checked against its sha256, put in
@@ -76,7 +76,6 @@ where_from() { # <tool>
     kubectl)   echo "https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/" ;;
     helm)      echo "https://helm.sh/docs/intro/install/" ;;
     terraform) echo "https://developer.hashicorp.com/terraform/install" ;;
-    gh)        echo "https://github.com/cli/cli/blob/trunk/docs/install_linux.md" ;;
     az)        echo "https://learn.microsoft.com/cli/azure/install-azure-cli-linux" ;;
   esac
 }
@@ -104,9 +103,6 @@ install_tool() { # <tool>
       $SUDO apt-get install -y -qq "$1" ;;
     mkcert)
       $SUDO apt-get install -y -qq mkcert libnss3-tools ;;
-    gh)
-      add_repo github-cli https://cli.github.com/packages/githubcli-archive-keyring.gpg no \
-        "https://cli.github.com/packages stable main" && $SUDO apt-get install -y -qq gh ;;
     terraform)
       add_repo hashicorp https://apt.releases.hashicorp.com/gpg yes \
         "https://apt.releases.hashicorp.com $CODENAME main" && $SUDO apt-get install -y -qq terraform ;;
@@ -148,7 +144,7 @@ present() { # <tool>
 }
 
 section "Tools"
-TOOLS=(git podman python3 openssl mkcert gh terraform kubectl helm)
+TOOLS=(git podman python3 openssl mkcert terraform kubectl helm)
 [[ "$SKIP_HEADLAMP" == "true" ]] || TOOLS+=(az)
 
 CAN_INSTALL=false
@@ -219,13 +215,11 @@ else
   info "podman is not installed yet; it is checked once it is."
 fi
 
-# --- Sign-ins ----------------------------------------------------------------
-section "Sign-ins"
-if have gh; then
-  if gh auth status --hostname github.com >/dev/null 2>&1; then ok "gh is signed in to github.com"
-  else missing "gh is not signed in:  gh auth login"; fi
-fi
+# --- Sign-in -----------------------------------------------------------------
+# GitHub needs none: the setup is given no GitHub sign-in and no token. Only
+# Headlamp's Entra applications need one, to the Azure CLI.
 if [[ "$SKIP_HEADLAMP" != "true" ]] && have az; then
+  section "Sign-in"
   tenant=$(az account show --query tenantId --output tsv 2>/dev/null | tr -d '\r')
   if [[ -n "$tenant" ]]; then ok "The Azure CLI is signed in. Headlamp's Entra applications will be made in tenant $tenant"
   else missing "The Azure CLI is not signed in:  az login --allow-no-subscriptions"; fi

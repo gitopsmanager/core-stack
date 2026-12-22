@@ -18,8 +18,9 @@
 # and reads BOOTSTRAP_REPO), optionally BOOTSTRAP_REPO (owner/name) and
 # CORE_STACK_RUNNER (runs_on, when the stack file doesn't give it).
 # Secret: CD_APP_PRIVATE_KEY, or the secret the stack file names in
-# cd_app_key_secret, for a cluster whose CD repo is written as another App
-# (a local test cluster's, examples/k3s).
+# cd_app_key_secret, for a cluster whose CD repo is written as another App.
+# A local test cluster (examples/k3s) needs neither: on its runner the App is
+# read from the cluster's own secret store, and a key passed here is not used.
 #
 # Last, and only when the stack file says install_example_app: the example app
 # (github.com/gitopsmanager/python-hello) is built and deployed through Argo CD,

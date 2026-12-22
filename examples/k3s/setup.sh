@@ -14,7 +14,7 @@
 # from nothing instead, run teardown.sh first.
 #
 #
-#   1. Checks the tools, podman, and your sign-ins.
+#   1. Works out your two repos, and checks the tools and podman.
 #   2. Starts k3s in a podman container and writes its kubeconfig.
 #   3. Makes the namespace gom-local-secrets, the cluster's stand-in for a
 #      cloud secret store, and puts the GitHub App for your CD repo in it
@@ -27,10 +27,18 @@
 #      that authority to the PC's trusted list so browsers do not warn.
 #      --no-trust leaves the trusted list alone.
 #   6. Installs Argo CD with Terraform (examples/k3s/terraform).
-#   7. Registers a runner on your core-stack repo and starts it.
+#   7. Registers a runner on your core-stack repo and starts it. It asks you
+#      for a runner registration code, which you copy from a page of the
+#      repo's settings.
 #
-# No secret is copied to GitHub. A deploy from the runner (the example app)
-# reads Argo CD's admin password from the secret store namespace itself.
+# It is given no GitHub sign-in and no token. The repos are read from this
+# checkout (its origin, and cd_repo in the stack file); the GitHub App is
+# made by you in the browser; and the registration code can do one thing,
+# register a runner on that one repo, for an hour.
+#
+# No secret is copied to GitHub. The workflows on the runner read the GitHub
+# App's key and Argo CD's admin password from the secret store namespace
+# itself.
 #
 # k3s asks the local registry image-cache.sh filled before it asks a public
 # one (see that script), and the example app's image is loaded into it. Fill
@@ -51,6 +59,8 @@ set -euo pipefail
 CORE_STACK_REPO=""
 CD_REPO=""
 ORG=""
+PERSONAL="false"
+ASSUME_YES="false"
 CLUSTER="k3s-local"
 DNS_ZONE="k3s.localhost"
 ZONE_PREFIX="k3s"
@@ -71,16 +81,28 @@ RUNNER_IMAGE="ghcr.io/gitopsmanager/runner:2026.11.30"
 usage() {
   cat <<'USAGE'
 Usage:
-  setup.sh --core-stack-repo <owner/name> --cd-repo <owner/name> [options]
+  setup.sh [options]
+
+Run it from a clone of YOUR copy of the core-stack repo, with the cluster's
+stack file (stacks/<cluster>.json) written. The two repos are read from there
+and shown before anything is made:
+
+  the core-stack repo   this clone's origin
+  the CD repo           "cd_repo" in the stack file
+  the owner             an organization or your own account: asked of GitHub
 
   --core-stack-repo <owner/name>
-                      Your copy of the core-stack repo, where the workflows
-                      run and the runner is registered.
+                      Your copy of the core-stack repo, when it is not this
+                      clone's origin.
   --cd-repo <owner/name>
-                      Your CD repo.
-  --org <name>        Create the GitHub App under this organization. Needed
-                      when the two repos belong to an organization and not to
-                      your own account.
+                      Your CD repo, when there is no stack file yet. It must
+                      be the stack file's "cd_repo" when there is one.
+  --org <name>        The repos belong to this organization: the GitHub App
+                      is created under it. Only needed when GitHub cannot be
+                      asked.
+  --personal          The repos belong to your own account. Only needed when
+                      GitHub cannot be asked.
+  --yes               Do not ask to confirm the repos.
 
   --skip-headlamp     Do not make the Entra applications and do not set up
                       sign-in on the cluster. Use it when you have no Entra
@@ -122,10 +144,10 @@ Usage:
                       Default: ghcr.io/gitopsmanager/runner:2026.11.30
   -h, --help          This text.
 
-Needs: podman (a rootful machine), kubectl, helm, terraform 1.11 or newer, gh
-(signed in), python3, mkcert, and, unless --skip-headlamp, the Azure CLI
-signed in to the tenant the Entra applications go in. Creating the GitHub App
-also needs openssl, which create-app.py finds beside git.
+Needs: git, podman (a rootful machine), kubectl, helm, terraform 1.11 or newer,
+python3, mkcert, and, unless --skip-headlamp, the Azure CLI signed in to the
+tenant the Entra applications go in. Creating the GitHub App also needs
+openssl, which create-app.py finds beside git. No GitHub sign-in is needed.
 USAGE
 }
 
@@ -141,6 +163,8 @@ while [[ $# -gt 0 ]]; do
     --core-stack-repo)    need_value "$1" "${2:-}"; CORE_STACK_REPO="$2"; shift 2 ;;
     --cd-repo)            need_value "$1" "${2:-}"; CD_REPO="$2"; shift 2 ;;
     --org)                need_value "$1" "${2:-}"; ORG="$2"; shift 2 ;;
+    --personal)           PERSONAL="true"; shift ;;
+    --yes)                ASSUME_YES="true"; shift ;;
     --skip-headlamp)      SKIP_HEADLAMP="true"; shift ;;
     --renew-headlamp)     RENEW_HEADLAMP="true"; shift ;;
     --no-trust)           NO_TRUST="true"; shift ;;
@@ -160,9 +184,10 @@ while [[ $# -gt 0 ]]; do
 done
 
 REPO_RE='^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$'
-[[ -n "$CORE_STACK_REPO" && -n "$CD_REPO" ]] || { echo "ERROR: --core-stack-repo and --cd-repo are required." >&2; usage >&2; exit 1; }
-[[ "$CORE_STACK_REPO" =~ $REPO_RE ]] || error "--core-stack-repo '$CORE_STACK_REPO' is not in the form owner/name."
-[[ "$CD_REPO" =~ $REPO_RE ]]         || error "--cd-repo '$CD_REPO' is not in the form owner/name."
+[[ -z "$CORE_STACK_REPO" || "$CORE_STACK_REPO" =~ $REPO_RE ]] || error "--core-stack-repo '$CORE_STACK_REPO' is not in the form owner/name."
+[[ -z "$CD_REPO" || "$CD_REPO" =~ $REPO_RE ]]                 || error "--cd-repo '$CD_REPO' is not in the form owner/name."
+[[ -z "$ORG" || "$ORG" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]]       || error "--org '$ORG' is not an organization name."
+[[ -z "$ORG" || "$PERSONAL" != "true" ]]                      || error "--org and --personal cannot both be given."
 [[ "$CLUSTER" =~ ^[a-z0-9][a-z0-9-]*$ ]]         || error "--cluster '$CLUSTER' is not a cluster name."
 [[ "$DNS_ZONE" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || error "--dns-zone '$DNS_ZONE' is not a DNS name."
 [[ "$ZONE_PREFIX" =~ ^[a-z0-9][a-z0-9-]*$ ]]     || error "--zone-prefix '$ZONE_PREFIX' is not valid."
@@ -202,19 +227,145 @@ native_path() {
   if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi
 }
 
+# Open a page in the person's browser. The address is always printed as well.
+open_url() {
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) rundll32.exe url.dll,FileProtocolHandler "$1" >/dev/null 2>&1 || true ;;
+    Darwin)               open "$1" >/dev/null 2>&1 || true ;;
+    *)                    xdg-open "$1" >/dev/null 2>&1 || true ;;
+  esac
+}
+
 # =============================================================================
-# 1. CHECKS -- all before anything is made
+# 1. THE REPOS AND THE CHECKS -- all before anything is made
 # =============================================================================
-info "Checks"
+info "Your repos"
 
 PROBLEMS=""
 K3S_EXISTS="false"
 add_problem() { PROBLEMS="${PROBLEMS}${PROBLEMS:+
 }  - $1"; }
 
+for tool in git python3; do
+  command -v "$tool" >/dev/null 2>&1 || error "$tool was not found on the PATH."
+done
+
+# The core-stack repo: where this clone came from. Both forms of a GitHub
+# address are read, https://github.com/owner/name and git@github.com:owner/name.
+ORIGIN_URL=$(git -C "$(native_path "$REPO_ROOT")" remote get-url origin 2>/dev/null || true)
+ORIGIN_REPO=""
+if [[ "${ORIGIN_URL%.git}" =~ github\.com[:/]+([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)/?$ ]]; then
+  ORIGIN_REPO="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
+fi
+CORE_FROM="--core-stack-repo"
+if [[ -z "$CORE_STACK_REPO" ]]; then
+  CORE_STACK_REPO="$ORIGIN_REPO"
+  CORE_FROM="this clone's origin"
+  [[ -n "$CORE_STACK_REPO" ]] || add_problem "This checkout ($REPO_ROOT) has no origin on github.com, so your core-stack repo is not known. Run the setup from a clone of your copy of the repo, or pass --core-stack-repo <owner/name>."
+fi
+# The public repo itself is nobody's copy: its workflows are not yours to
+# run, and a runner cannot be registered on it.
+shopt -s nocasematch
+if [[ "$CORE_STACK_REPO" == "gitopsmanager/core-stack" ]]; then
+  add_problem "The core-stack repo is $CORE_STACK_REPO, the public repo itself. Make a PRIVATE copy of it in your own account or organization, clone that copy, and run the setup from there (see the README's first steps)."
+fi
+shopt -u nocasematch
+
+# The CD repo: what the stack file says, which is what the install reads.
+STACK_FILE="$REPO_ROOT/stacks/$CLUSTER.json"
+STACK_CD_REPO=""
+if [[ -f "$STACK_FILE" ]]; then
+  STACK_CD_REPO=$(python3 -c 'import json,sys
+try: v=json.load(open(sys.argv[1],encoding="utf-8")).get("cd_repo","")
+except Exception as e: sys.exit("cannot read it: %s" % e)
+print(v if isinstance(v,str) else "")' "$(native_path "$STACK_FILE")" 2>/dev/null) \
+    || add_problem "stacks/$CLUSTER.json is not valid JSON."
+fi
+CD_FROM="--cd-repo"
+if [[ -n "$STACK_CD_REPO" ]]; then
+  shopt -s nocasematch
+  if [[ "$STACK_CD_REPO" == "client/client-cd" ]]; then
+    add_problem "stacks/$CLUSTER.json still has the example's \"cd_repo\": \"client/client-cd\". Set it to your CD repo, commit and push."
+  elif [[ -n "$CD_REPO" && "$CD_REPO" != "$STACK_CD_REPO" ]]; then
+    add_problem "--cd-repo is $CD_REPO, and stacks/$CLUSTER.json has \"cd_repo\": \"$STACK_CD_REPO\". The install reads the stack file: make the two the same, or leave --cd-repo out."
+  elif [[ ! "$STACK_CD_REPO" =~ $REPO_RE ]]; then
+    add_problem "stacks/$CLUSTER.json: \"cd_repo\": \"$STACK_CD_REPO\" is not in the form owner/name."
+  else
+    CD_REPO="$STACK_CD_REPO"
+    CD_FROM="stacks/$CLUSTER.json"
+  fi
+  shopt -u nocasematch
+elif [[ -z "$CD_REPO" ]]; then
+  add_problem "Your CD repo is not known: there is no stacks/$CLUSTER.json with a \"cd_repo\" in this checkout. Copy stacks/example-k3s.json to stacks/$CLUSTER.json, set cd_repo, commit and push (the README's stack file step)."
+fi
+
+# A private App can only be installed on the account that owns it, so the
+# two repos have one owner, and the App is made under that owner.
+OWNER="${CORE_STACK_REPO%%/*}"
+OWNER_KIND=""
+if [[ -n "$CORE_STACK_REPO" && -n "$CD_REPO" ]]; then
+  shopt -s nocasematch
+  if [[ "${CD_REPO%%/*}" != "$OWNER" ]]; then
+    add_problem "The two repos have different owners ($CORE_STACK_REPO and $CD_REPO). They must be in the same account or organization: the GitHub App can only be installed where it is made."
+  elif [[ -n "$ORG" && "$ORG" != "$OWNER" ]]; then
+    add_problem "--org is $ORG, and the repos belong to $OWNER."
+  fi
+  shopt -u nocasematch
+  if [[ -n "$ORG" ]]; then
+    OWNER_KIND="Organization"
+  elif [[ "$PERSONAL" == "true" ]]; then
+    OWNER_KIND="User"
+  else
+    # Public information: GitHub says what kind of account a name is to
+    # anyone, without a sign-in.
+    OWNER_KIND=$(python3 -c 'import json,sys,urllib.request
+r=urllib.request.Request("https://api.github.com/users/"+sys.argv[1],headers={"Accept":"application/vnd.github+json","User-Agent":"core-stack-k3s-setup"})
+print(json.load(urllib.request.urlopen(r,timeout=20)).get("type",""))' "$OWNER" 2>/dev/null || true)
+    case "$OWNER_KIND" in
+      Organization) ORG="$OWNER" ;;
+      User) ;;
+      *) OWNER_KIND=""
+         add_problem "GitHub could not be asked whether $OWNER is an organization or a personal account. Say which: --org $OWNER, or --personal." ;;
+    esac
+  fi
+fi
+
+echo "  Core-stack repo   ${CORE_STACK_REPO:-(not known)}   (from $CORE_FROM)"
+echo "  CD repo           ${CD_REPO:-(not known)}   (from $CD_FROM)"
+case "$OWNER_KIND" in
+  Organization) echo "  Owner             $OWNER, an organization" ;;
+  User)         echo "  Owner             $OWNER, a personal account" ;;
+esac
+[[ -z "$PROBLEMS" ]] || error "Fix these, then run again. Nothing was made.
+$PROBLEMS"
+
+# Do the repos answer? Asked with git and this PC's own git sign-in, the one
+# that cloned this repo: nothing is handed to this script. A no is said and
+# the setup goes on, because git may simply have no sign-in for a repo that is
+# there; the GitHub App step finds out for certain.
+repo_answers() {
+  local url="https://github.com/$1.git"
+  [[ "$ORIGIN_URL" != git@* && "$ORIGIN_URL" != ssh://* ]] || url="git@github.com:$1.git"
+  GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git ls-remote "$url" >/dev/null 2>&1
+}
+for repo in "$CORE_STACK_REPO" "$CD_REPO"; do
+  if repo_answers "$repo"; then
+    success "$repo answers."
+  else
+    warn "git on this PC could not reach $repo. If the repo does not exist yet, stop here (Ctrl-C) and create it. If it does, git here has no sign-in for it, and the setup can go on."
+  fi
+done
+
+if [[ "$ASSUME_YES" != "true" && -t 0 ]]; then
+  echo ""
+  read -r -p "Are these your repos? Press Enter to go on, or Ctrl-C to stop. " _ || true
+fi
+
+info "Checks"
+
 # openssl is not in this list: only create-app.py uses it, and it looks
 # beside git as well as on the PATH and says so itself when it finds none.
-TOOLS="podman kubectl helm terraform gh python3 mkcert"
+TOOLS="git podman kubectl helm terraform python3 mkcert"
 [[ "$SKIP_HEADLAMP" == "true" ]] || TOOLS="$TOOLS az"
 for tool in $TOOLS; do
   command -v "$tool" >/dev/null 2>&1 || add_problem "$tool was not found on the PATH."
@@ -284,16 +435,6 @@ sys.exit(0 if s.connect_ex(("127.0.0.1", int(sys.argv[1]))) == 0 else 1)' "$port
     add_problem "Port $port on this PC is already in use. The cluster needs 80, 443 and 6443: stop what is listening there."
   fi
 done
-
-# GitHub: signed in, and both repos visible.
-if ! gh auth status --hostname github.com >/dev/null 2>&1; then
-  add_problem "gh is not signed in to github.com. Run: gh auth login"
-else
-  for repo in "$CORE_STACK_REPO" "$CD_REPO"; do
-    gh api "repos/$repo" --jq .full_name >/dev/null 2>&1 || add_problem "gh cannot see the repo $repo."
-  done
-  [[ -n "$PROBLEMS" ]] || success "GitHub: signed in, both repos visible."
-fi
 
 # The stack file names this cluster to the install workflow.
 if [[ ! -f "$REPO_ROOT/stacks/$CLUSTER.json" ]]; then
@@ -504,8 +645,7 @@ print(json.dumps({'apiVersion': 'v1', 'kind': 'Secret', 'type': 'Opaque',
     || error "Could not load the App's Secret from $APP_SECRET_FILE."
   success "Loaded global-cd-repo-secret from $APP_SECRET_FILE. No App was created."
 else
-  APP_ARGS=(--core-stack-repo "$CORE_STACK_REPO" --cd-repo "$CD_REPO"
-            --namespace "$SECRETS_NAMESPACE" --kubeconfig "$KUBECONFIG")
+  APP_ARGS=(--cd-repo "$CD_REPO" --namespace "$SECRETS_NAMESPACE" --kubeconfig "$KUBECONFIG")
   [[ -z "$ORG" ]] || APP_ARGS+=(--org "$ORG")
   python3 "$(native_path "$SCRIPT_DIR/create-app.py")" "${APP_ARGS[@]}" \
     || error "The GitHub App was not set up. Fix what it reports and run this again."
@@ -688,9 +828,10 @@ fi
 info "Runner $RUNNER_NAME on $CORE_STACK_REPO"
 # GOM_LOCAL_CLUSTER is what tells the workflows this is a local test cluster:
 # no cloud sign-in, and the kubeconfig from the file named beside it.
-# GOM_LOCAL_SECRETS_NAMESPACE names the secret store: a deploy
-# (gitopsmanager/k8s-deploy) reads Argo CD's admin password from it, so no
-# copy of the password is kept on GitHub.
+# GOM_LOCAL_SECRETS_NAMESPACE names the secret store: the workflows read the
+# GitHub App's key from it (install-component.yml, and a deploy with
+# gitopsmanager/k8s-deploy), and a deploy reads Argo CD's admin password, so
+# no copy of either is kept on GitHub.
 #
 # The runner registers on its first start only (.runner is the file config.sh
 # leaves). The registration token lasts an hour, so registering again on a
@@ -720,41 +861,126 @@ if [[ "$K3S_MADE" != "true" ]] && podman container exists "$RUNNER_CONTAINER" 2>
 fi
 RUNNER_TMP="$(mktemp -d)"
 trap 'rm -rf "$CERT_TMP" "$RUNNER_TMP"' EXIT
+
+# The runner says "Listening for Jobs" once GitHub has accepted it. Its own
+# log is the only place this script can see that: it has no GitHub sign-in to
+# ask with. Counted, because a runner started again says it again.
+runner_listens() { podman logs "$RUNNER_CONTAINER" 2>&1 | grep -c "Listening for Jobs" || true; }
+runner_runs() { [[ "$(podman inspect "$RUNNER_CONTAINER" --format '{{.State.Running}}' 2>/dev/null)" == "true" ]]; }
+
+# Wait for the runner to say it once more than $1 times. Sets RUNNER_STATE:
+# online, stopped (its container ended: a refused code ends it) or slow.
+wait_for_runner() {
+  local before="$1"
+  RUNNER_STATE="slow"
+  for _ in $(seq 1 45); do
+    if (( $(runner_listens) > before )); then RUNNER_STATE="online"; return; fi
+    if ! runner_runs; then RUNNER_STATE="stopped"; return; fi
+    sleep 4
+  done
+}
+
+# Ask for a runner registration code. Sets RUNNER_TOKEN, or leaves it empty
+# and says why. The code is not shown and not kept.
+RUNNER_PAGE="https://github.com/$CORE_STACK_REPO/settings/actions/runners/new"
+read_runner_code() {
+  RUNNER_TOKEN=""
+  read -r -s -p "Paste the code and press Enter (it is not shown): " RUNNER_TOKEN || true
+  echo
+  # The whole config line was pasted: keep what follows --token.
+  if [[ "$RUNNER_TOKEN" == *--token* ]]; then RUNNER_TOKEN="${RUNNER_TOKEN##*--token}"; fi
+  RUNNER_TOKEN="${RUNNER_TOKEN//[$'\r\n\t ']/}"
+  if [[ -z "$RUNNER_TOKEN" ]]; then
+    echo "       Nothing was pasted."
+  elif [[ "$RUNNER_TOKEN" == github_pat_* || "$RUNNER_TOKEN" == gh[pousr]_* ]]; then
+    echo "       That is a personal access token or a sign-in token, not a runner registration code. It was not used. The code wanted is the one after --token on the page."
+    RUNNER_TOKEN=""
+  elif [[ ! "$RUNNER_TOKEN" =~ ^[A-Z0-9]{20,60}$ ]]; then
+    echo "       That does not look like a runner registration code (capital letters and digits only). It was not used."
+    RUNNER_TOKEN=""
+  fi
+}
+
+# Make the runner container with the code and start it. The code is used by
+# the runner's own config.sh, once, and then dropped.
+make_runner() {
+  podman rm --force "$RUNNER_CONTAINER" >/dev/null 2>&1 || true
+  podman create --name "$RUNNER_CONTAINER" --network "container:$K3S_CONTAINER" \
+    -e GOM_LOCAL_CLUSTER=true \
+    -e GOM_LOCAL_KUBECONFIG=/home/runner/gom/kubeconfig \
+    -e "GOM_LOCAL_SECRETS_NAMESPACE=$SECRETS_NAMESPACE" \
+    -e "RUNNER_TOKEN=$1" \
+    "$RUNNER_IMAGE" bash -c \
+    "cd /home/runner && { [ -f .runner ] || ./config.sh --unattended --url https://github.com/$CORE_STACK_REPO --token \"\$RUNNER_TOKEN\" --name $RUNNER_NAME --labels $RUNNER_LABEL --replace; } && unset RUNNER_TOKEN && exec ./run.sh" >/dev/null
+
+  # The runner reaches the cluster by its container name on the podman network.
+  mkdir -p "$RUNNER_TMP/gom"
+  sed 's#https://127\.0\.0\.1:6443#https://k3s:6443#' "$KUBECONFIG_FILE" > "$RUNNER_TMP/gom/kubeconfig"
+  podman cp "$(native_path "$RUNNER_TMP/gom")" "$RUNNER_CONTAINER:/home/runner/"
+  podman start "$RUNNER_CONTAINER" >/dev/null
+  podman exec --user 0 "$RUNNER_CONTAINER" chown -R runner:runner /home/runner/gom >/dev/null 2>&1 || true
+}
+
 if [[ "$RUNNER_KEPT" == "true" ]]; then
-  success "The runner container is already there; kept."
+  # Already registered: it keeps its own registration, so no code is asked for.
+  if runner_runs && (( $(runner_listens) > 0 )); then
+    success "The runner container is already there and listening; kept."
+  else
+    warn "The runner container is already there, but its log does not show it listening for jobs. If the install's jobs stay queued, remove it (podman rm --force $RUNNER_CONTAINER) and run this again."
+  fi
 else
-podman rm --force "$RUNNER_CONTAINER" >/dev/null 2>&1 || true
-RUNNER_TOKEN=$(gh api --method POST "repos/$CORE_STACK_REPO/actions/runners/registration-token" --jq .token) \
-  || error "Could not get a runner registration token for $CORE_STACK_REPO. It needs admin rights on the repo."
-podman create --name "$RUNNER_CONTAINER" --network "container:$K3S_CONTAINER" \
-  -e GOM_LOCAL_CLUSTER=true \
-  -e GOM_LOCAL_KUBECONFIG=/home/runner/gom/kubeconfig \
-  -e "GOM_LOCAL_SECRETS_NAMESPACE=$SECRETS_NAMESPACE" \
-  -e "RUNNER_TOKEN=$RUNNER_TOKEN" \
-  "$RUNNER_IMAGE" bash -c \
-  "cd /home/runner && { [ -f .runner ] || ./config.sh --unattended --url https://github.com/$CORE_STACK_REPO --token \"\$RUNNER_TOKEN\" --name $RUNNER_NAME --labels $RUNNER_LABEL --replace; } && unset RUNNER_TOKEN && exec ./run.sh" >/dev/null
-unset RUNNER_TOKEN
+  echo ""
+  echo "  The runner has to be registered on $CORE_STACK_REPO, and only you can"
+  echo "  allow that. GitHub's \"New self-hosted runner\" page opens (you need"
+  echo "  admin rights on the repo to see it). Nothing on the page has to be run."
+  echo ""
+  echo "  Under \"Configure\", find the line that ends with --token and a code of"
+  echo "  capital letters and digits:"
+  echo ""
+  echo "      ./config.sh --url https://github.com/$CORE_STACK_REPO --token ABCDEFGHIJKLMNOPQRSTUVWXYZ123"
+  echo ""
+  echo "  Copy the code after --token (or the whole line: the code is picked out)."
+  echo "  It is used straight away. It can only register a runner on this repo,"
+  echo "  and GitHub stops accepting it after an hour: if it is refused, reload"
+  echo "  the page for a new one."
+  echo ""
+  echo "  The page, if the browser does not open:"
+  echo "    $RUNNER_PAGE"
+  echo ""
+  if [[ -t 0 ]]; then read -r -p "Press Enter to open the browser. " _ || true; fi
+  open_url "$RUNNER_PAGE"
 
-# The runner reaches the cluster by its container name on the podman network.
-mkdir -p "$RUNNER_TMP/gom"
-sed 's#https://127\.0\.0\.1:6443#https://k3s:6443#' "$KUBECONFIG_FILE" > "$RUNNER_TMP/gom/kubeconfig"
-podman cp "$(native_path "$RUNNER_TMP/gom")" "$RUNNER_CONTAINER:/home/runner/"
-podman start "$RUNNER_CONTAINER" >/dev/null
-podman exec --user 0 "$RUNNER_CONTAINER" chown -R runner:runner /home/runner/gom >/dev/null 2>&1 || true
+  RUNNER_STATE=""
+  RUNNER_TRIES=3
+  for attempt in $(seq 1 "$RUNNER_TRIES"); do
+    read_runner_code
+    if [[ -n "$RUNNER_TOKEN" ]]; then
+      make_runner "$RUNNER_TOKEN"
+      unset RUNNER_TOKEN
+      echo "       Registering the runner ..."
+      wait_for_runner 0
+      [[ "$RUNNER_STATE" != "online" ]] || break
+      if [[ "$RUNNER_STATE" == "slow" ]]; then
+        podman logs --tail 20 "$RUNNER_CONTAINER" >&2 2>&1 || true
+        error "The runner did not come online in 3 minutes. Its last lines are above."
+      fi
+      # Its container ended. A refused code is the usual reason, and the
+      # runner's own lines say so.
+      podman logs --tail 6 "$RUNNER_CONTAINER" 2>&1 | sed 's/^/       | /' || true
+      echo "       GitHub did not accept that code for $CORE_STACK_REPO. It may be over an hour old, copied in part, or from another repo's page."
+    fi
+    if (( attempt < RUNNER_TRIES )); then
+      echo "       Reload the page for a new code and paste it:"
+      echo "         $RUNNER_PAGE"
+      echo ""
+    fi
+  done
+  if [[ "$RUNNER_STATE" != "online" ]]; then
+    podman rm --force "$RUNNER_CONTAINER" >/dev/null 2>&1 || true
+    error "No code was accepted in $RUNNER_TRIES tries, so the runner is not registered. Everything made so far is kept: run this again to come straight back to this step."
+  fi
+  success "The runner is online with the label $RUNNER_LABEL."
 fi
-
-RUNNER_ONLINE="false"
-for _ in $(seq 1 45); do
-  status=$(gh api "repos/$CORE_STACK_REPO/actions/runners" --paginate \
-    --jq ".runners[] | select(.name == \"$RUNNER_NAME\") | .status" 2>/dev/null || true)
-  if [[ "$status" == "online" ]]; then RUNNER_ONLINE="true"; break; fi
-  sleep 4
-done
-if [[ "$RUNNER_ONLINE" != "true" ]]; then
-  podman logs --tail 20 "$RUNNER_CONTAINER" >&2 2>&1 || true
-  error "The runner did not come online in 3 minutes. Its last lines are above."
-fi
-success "The runner is online with the label $RUNNER_LABEL."
 
 # mkcert's authority into the runner's own trusted list, so a deploy checks
 # Argo CD's certificate like any public one and needs no CA secret. Only the
@@ -796,9 +1022,10 @@ fi
 echo ""
 echo " Next:"
 echo "   1. Check stacks/$CLUSTER.json in $CORE_STACK_REPO: cd_app_client_id"
-echo "      and cd_app_key_secret must be the two lines create-app.py printed."
-echo "   2. Install the stack:"
-echo "        gh workflow run install-core-stack.yml --repo $CORE_STACK_REPO -f cluster=$CLUSTER"
+echo "      must be the line create-app.py printed. Commit and push it."
+echo "   2. Install the stack. On GitHub, open"
+echo "        https://github.com/$CORE_STACK_REPO/actions/workflows/install-core-stack.yml"
+echo "      click \"Run workflow\", and give the cluster: $CLUSTER"
 echo "   3. When it has passed, open the run on GitHub: its summary ends with"
 echo "      every address the cluster serves (Addresses). Headlamp is at"
 echo "      https://$CLUSTER-headlamp-headlamp.$DNS_ZONE"

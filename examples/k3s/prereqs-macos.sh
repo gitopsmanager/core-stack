@@ -52,7 +52,7 @@ formula() { # <tool>
     git) echo git ;; podman) echo podman ;; kubectl) echo kubernetes-cli ;; helm) echo helm ;;
     # Homebrew's own terraform stopped at 1.5; HashiCorp's tap has the current one.
     terraform) echo hashicorp/tap/terraform ;;
-    gh) echo gh ;; python3) echo python ;; mkcert) echo mkcert ;; az) echo azure-cli ;; openssl) echo openssl ;;
+    python3) echo python ;; mkcert) echo mkcert ;; az) echo azure-cli ;; openssl) echo openssl ;;
   esac
 }
 
@@ -73,7 +73,7 @@ present() { # <tool>
 }
 
 section "Tools"
-TOOLS=(git podman kubectl helm terraform gh python3 mkcert openssl)
+TOOLS=(git podman kubectl helm terraform python3 mkcert openssl)
 [[ "$SKIP_HEADLAMP" == "true" ]] || TOOLS+=(az)
 
 CAN_INSTALL=false
@@ -147,13 +147,11 @@ else
   info "podman is not installed yet; it is checked once it is."
 fi
 
-# --- Sign-ins ----------------------------------------------------------------
-section "Sign-ins"
-if have gh; then
-  if gh auth status --hostname github.com >/dev/null 2>&1; then ok "gh is signed in to github.com"
-  else missing "gh is not signed in:  gh auth login"; fi
-fi
+# --- Sign-in -----------------------------------------------------------------
+# GitHub needs none: the setup is given no GitHub sign-in and no token. Only
+# Headlamp's Entra applications need one, to the Azure CLI.
 if [[ "$SKIP_HEADLAMP" != "true" ]] && have az; then
+  section "Sign-in"
   tenant=$(az account show --query tenantId --output tsv 2>/dev/null | tr -d '\r')
   if [[ -n "$tenant" ]]; then ok "The Azure CLI is signed in. Headlamp's Entra applications will be made in tenant $tenant"
   else missing "The Azure CLI is not signed in:  az login --allow-no-subscriptions"; fi

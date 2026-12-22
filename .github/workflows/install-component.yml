@@ -338,23 +338,53 @@ jobs:
             components/${{ inputs.component }}
           persist-credentials: false
 
-      # The CD repo is written as the CD App (cd_app_client_id, secret
-      # cd_app_private_key): a token for the CD repo alone.
+      # The CD repo is written as the CD App: a token for the CD repo alone.
+      # On a cloud cluster the App is cd_app_client_id and the secret
+      # cd_app_private_key. On a local test cluster (its runner has
+      # GOM_LOCAL_CLUSTER=true) the App is the one the cluster's setup stored
+      # in the cluster's own secret store: no key is kept on GitHub for it, and
+      # a key passed in is not used.
       - name: Check how to reach the CD repo
+        id: cd-how
         env:
           HAS_CLIENT: ${{ inputs.cd_app_client_id != '' }}
           HAS_KEY: ${{ secrets.cd_app_private_key != '' }}
         run: |
+          if [ "${GOM_LOCAL_CLUSTER:-}" = "true" ]; then
+            echo "A local test cluster: the CD App is read from the cluster's secret store."
+            echo "how=local" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           [ "$HAS_CLIENT" = true ] && [ "$HAS_KEY" = true ] || { echo "::error::The CD repo is written as the CD App: cd_app_client_id and the secret cd_app_private_key are required"; exit 1; }
+          echo "how=secret" >> "$GITHUB_OUTPUT"
 
       - name: Token for the CD repo
-        id: cd-token
+        id: cd-token-app
+        if: steps.cd-how.outputs.how == 'secret'
         uses: actions/create-github-app-token@v3
         with:
           client-id: ${{ inputs.cd_app_client_id }}
           private-key: ${{ secrets.cd_app_private_key }}
           owner: ${{ steps.plan.outputs.cd_owner }}
           repositories: ${{ steps.plan.outputs.cd_name }}
+
+      - name: Token for the CD repo (local test cluster)
+        id: cd-token-local
+        if: steps.cd-how.outputs.how == 'local'
+        uses: ./core-stack/.github/actions/local-cd-token
+        with:
+          repository: ${{ steps.plan.outputs.cd_name }}
+
+      # One name for the token, whichever step made it. Both are masked.
+      - name: The CD repo's token
+        id: cd-token
+        env:
+          FROM_APP: ${{ steps.cd-token-app.outputs.token }}
+          FROM_LOCAL: ${{ steps.cd-token-local.outputs.token }}
+        run: |
+          token="${FROM_APP:-$FROM_LOCAL}"
+          [ -n "$token" ] || { echo "::error::No token for the CD repo was made."; exit 1; }
+          echo "token=$token" >> "$GITHUB_OUTPUT"
 
       - name: Check out the CD repo
         uses: actions/checkout@v7
@@ -588,3 +618,12 @@ jobs:
               echo "**Failed.** See the step logs; Argo CD's own report is in *Sync and wait*."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # The local cluster's token is handed back when the job ends, as the
+      # App token action does with its own.
+      - name: Hand back the CD repo's token (local test cluster)
+        if: always() && steps.cd-token-local.outputs.token != ''
+        uses: ./core-stack/.github/actions/local-cd-token
+        with:
+          repository: ${{ steps.plan.outputs.cd_name }}
+          revoke: ${{ steps.cd-token-local.outputs.token }}

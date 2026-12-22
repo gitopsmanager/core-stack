@@ -1,0 +1,105 @@
+# Copyright (c) 2026 GitOps Manager, S.L.
+# SPDX-License-Identifier: Apache-2.0
+name: local-cd-token
+description: >-
+  On a local test cluster's runner (GOM_LOCAL_CLUSTER=true): a token for the
+  CD repo, as the CD App the cluster's setup stored in the cluster's own secret
+  store. The App's key never goes to GitHub: it is read from the Secret
+  global-cd-repo-secret in the namespace the runner names in
+  GOM_LOCAL_SECRETS_NAMESPACE, through the kubeconfig the runner was given
+  (GOM_LOCAL_KUBECONFIG), kept in a file in the job's temp folder while it
+  signs, and deleted. Only the token, good for an hour and for that one repo,
+  leaves this step, masked in the log.
+
+inputs:
+  repository:
+    description: "The CD repo's name, without its owner: the token is for it alone."
+    required: true
+  revoke:
+    description: "A token from an earlier run of this action, to hand back. Nothing else is done."
+    required: false
+    default: ""
+
+outputs:
+  token:
+    description: "The installation token for the CD repo."
+    value: ${{ steps.mint.outputs.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Hand the token back
+      if: inputs.revoke != ''
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.revoke }}
+      run: |
+        # Best effort: the token stops by itself within the hour.
+        printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" | curl --silent --output /dev/null \
+          --config - --request DELETE --header "Accept: application/vnd.github+json" \
+          "https://api.github.com/installation/token" || true
+
+    - name: Token for the CD repo, from the cluster's secret store
+      id: mint
+      if: inputs.revoke == ''
+      shell: bash
+      env:
+        REPOSITORY: ${{ inputs.repository }}
+      run: |
+        set -euo pipefail
+        [ "${GOM_LOCAL_CLUSTER:-}" = "true" ] \
+          || { echo "::error::local-cd-token is only for a local test cluster's runner (GOM_LOCAL_CLUSTER=true)."; exit 1; }
+        [ -n "${GOM_LOCAL_KUBECONFIG:-}" ] && [ -f "$GOM_LOCAL_KUBECONFIG" ] \
+          || { echo "::error::The runner has no kubeconfig (GOM_LOCAL_KUBECONFIG), so the CD App cannot be read from the cluster."; exit 1; }
+        [[ "$REPOSITORY" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::repository '$REPOSITORY' is not a repo name."; exit 1; }
+        for tool in kubectl openssl curl python3; do
+          command -v "$tool" >/dev/null 2>&1 || { echo "::error::$tool is not on the runner."; exit 1; }
+        done
+        namespace="${GOM_LOCAL_SECRETS_NAMESPACE:-gom-local-secrets}"
+        secret="global-cd-repo-secret"
+
+        work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/cd-app.XXXXXX")
+        chmod 700 "$work"
+        trap 'rm -rf "$work"' EXIT
+
+        # Decoded twice: Kubernetes shows a Secret's value as base64, and the
+        # stored value is base64 itself, as the cloud secret stores hold it.
+        read_value() {
+          kubectl --kubeconfig "$GOM_LOCAL_KUBECONFIG" get secret "$secret" --namespace "$namespace" \
+            --output "jsonpath={.data.data\.$1}" | base64 -d | base64 -d
+        }
+        app_id=$(read_value githubAppID) \
+          || { echo "::error::Could not read the Secret $secret in the namespace $namespace. The cluster's setup (examples/k3s/setup.sh) puts it there."; exit 1; }
+        installation_id=$(read_value githubAppInstallationID || true)
+        [[ "$app_id" =~ ^[0-9]+$ && "$installation_id" =~ ^[0-9]+$ ]] \
+          || { echo "::error::The Secret $secret in the namespace $namespace has no App id or installation id."; exit 1; }
+        ( umask 077; read_value githubAppPrivateKey > "$work/app.pem" )
+        [ -s "$work/app.pem" ] || { echo "::error::The Secret $secret in the namespace $namespace has no private key."; exit 1; }
+
+        # The App signs in with a short JWT (RS256) and asks for a token for
+        # its installation, narrowed to the one repo.
+        b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+        now=$(date +%s)
+        head=$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)
+        body=$(printf '{"iat":%d,"exp":%d,"iss":"%s"}' "$((now - 60))" "$((now + 540))" "$app_id" | b64url)
+        signature=$(printf '%s.%s' "$head" "$body" | openssl dgst -sha256 -sign "$work/app.pem" -binary | b64url)
+        rm -f "$work/app.pem"
+
+        # The JWT goes to curl on stdin, not on a command line.
+        answer=$(printf 'header = "Authorization: Bearer %s.%s.%s"\n' "$head" "$body" "$signature" | curl --silent --show-error \
+          --config - --request POST \
+          --header "Accept: application/vnd.github+json" --header "X-GitHub-Api-Version: 2022-11-28" \
+          --data "{\"repositories\":[\"$REPOSITORY\"]}" \
+          --write-out '\n%{http_code}' \
+          "https://api.github.com/app/installations/$installation_id/access_tokens")
+        code=$(printf '%s' "$answer" | tail -n 1)
+        if [ "$code" != "201" ]; then
+          message=$(printf '%s' "$answer" | sed '$d' | python3 -c 'import json,sys; print(json.load(sys.stdin).get("message",""))' 2>/dev/null || true)
+          echo "::error::GitHub gave no token for $REPOSITORY as the App in $secret (HTTP $code${message:+: $message}). Is the App still installed on that repo?"
+          exit 1
+        fi
+        token=$(printf '%s' "$answer" | sed '$d' | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+        [ -n "$token" ] || { echo "::error::GitHub's answer held no token."; exit 1; }
+        echo "::add-mask::$token"
+        echo "token=$token" >> "$GITHUB_OUTPUT"
+        echo "The CD repo token was made as the App in the Secret $secret, namespace $namespace."
