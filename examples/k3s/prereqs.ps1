@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 <#
 .SYNOPSIS
-  Check, and with -Install put in place, what a Windows PC needs before
-  examples/k3s/setup.sh can run.
+  Get a Windows PC ready for examples/k3s/setup.sh: check, and with -Install
+  put in place, what it needs. Run on its own, before you have a clone, it
+  also makes your private copy of the core-stack repo and clones it.
 
 .DESCRIPTION
   Run it from PowerShell (Windows PowerShell 5.1 or PowerShell 7):
@@ -13,36 +14,81 @@
 
   If PowerShell refuses to run scripts:
 
-      powershell -ExecutionPolicy Bypass -File .\prereqs.ps1
+      powershell -ExecutionPolicy Bypass -File .\prereqs.ps1 -Install
+
+  ON ITS OWN, AS THE FIRST STEP. A new PC needs nothing but this one file.
+  Download it into the folder your clones live in, and run it:
+
+      irm https://raw.githubusercontent.com/gitopsmanager/core-stack/main/examples/k3s/prereqs.ps1 -OutFile prereqs.ps1
+      powershell -ExecutionPolicy Bypass -File .\prereqs.ps1 -Install
+
+  It installs WSL 2 first when it is missing, and stops: restart the PC and
+  run the same line again. Then it installs Git and the other tools, and asks
+  for your GitHub organization (or user name), the name for your private copy
+  of this repo (core-stack), the name of your CD repo (continuous-deployment)
+  and the folder to clone into. For a repo that does not answer it opens
+  GitHub's page to create it, with the owner, the name and Private filled in:
+  you press Create. It then clones the public repo into <folder>\<name>,
+  points that clone at your copy and pushes, and writes the cluster's stack
+  file with your CD repo in it. A copy that already has files is cloned as it
+  is: this script never updates one.
+
+  It is given no GitHub sign-in and no token. The clone and the push are
+  git's, and git asks you to sign in itself, in the browser, the first time.
+
+  FROM A CLONE of your copy (examples\k3s\prereqs.ps1) it checks the PC and
+  leaves the repos alone.
 
   Without -Install it only looks, and prints the command for each thing that
   is missing. With -Install it installs the missing tools with winget, clones
-  the identity bootstrap next to this repo, makes podman's machine when there is none (rootful) and starts it when it is
-  stopped. It never changes a machine that already exists, never edits
-  .wslconfig and never signs you in: it says what to run.
+  the identity bootstrap next to your copy, makes podman's machine when there
+  is none (rootful) and starts it when it is stopped. It never changes a
+  machine that already exists, never edits .wslconfig, never signs you in and
+  never overwrites a stack file that is there: it says what to run.
 
   podman's machine runs in WSL 2. When WSL 2 is not installed, -Install
   installs it (wsl --install --no-distribution). That one command needs an
   administrator, so Windows asks you to allow it; nothing else in this script
   does, and the script itself is best run in an ordinary window. Windows then
-  needs a restart before podman's machine can be made.
+  needs a restart, so the script stops there: run it again after the restart.
 
-  Run it again at any time. What is already there is left alone. After the
-  restart that WSL 2 asks for the first time, run it again.
+  Run it again at any time. What is already there is left alone.
 
-  prereqs-macos.sh and prereqs-linux.sh are the same for macOS and Linux.
+  prereqs-macos.sh and prereqs-linux.sh check a macOS or Linux PC; there the
+  two repos are made with the commands in examples/k3s/README.md.
 
 .PARAMETER Install
-  Install what is missing.
+  Install what is missing, and (run on its own) make and clone your copy.
 
 .PARAMETER SkipHeadlamp
   You will pass --skip-headlamp to the setup: no Azure CLI, no identity
   bootstrap.
+
+.PARAMETER Owner
+  Your GitHub organization or user name. Asked for when not given.
+
+.PARAMETER CoreStackRepo
+  The name of your private copy of this repo. Default: core-stack.
+
+.PARAMETER CdRepo
+  The name of your CD repo, in the same organization or account. Default:
+  continuous-deployment.
+
+.PARAMETER Folder
+  The folder to clone into. Default: the folder you run this from.
+
+.PARAMETER Cluster
+  The cluster's name, which names its stack file. Default: k3s-local.
 #>
 [CmdletBinding()]
 param(
   [switch]$Install,
-  [switch]$SkipHeadlamp
+  [switch]$SkipHeadlamp,
+  [string]$Owner = '',
+  [string]$CoreStackRepo = '',
+  [string]$CdRepo = '',
+  [string]$Folder = '',
+  [string]$Cluster = 'k3s-local'
 )
 
 $ErrorActionPreference = 'Continue'
@@ -78,6 +124,77 @@ $tools = @(
 )
 if (-not $SkipHeadlamp) {
   $tools += @{ Name = 'Azure CLI'; Command = 'az'; Id = 'Microsoft.AzureCLI' }
+}
+
+# --- Where this runs ---------------------------------------------------------
+# In a clone, this file is examples\k3s\prereqs.ps1 and setup.sh is beside it.
+# Anywhere else it was downloaded on its own, and there is no clone yet.
+$publicRepo = 'gitopsmanager/core-stack'
+$publicUrl = "https://github.com/$publicRepo.git"
+$repoRoot = ''
+$stackWritten = ''
+if ((Test-Path (Join-Path $PSScriptRoot 'setup.sh')) -and (Test-Path (Join-Path $PSScriptRoot '..\..\.git'))) {
+  $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+}
+$standalone = -not $repoRoot
+
+# --- WSL 2 -------------------------------------------------------------------
+# podman's machine is a WSL 2 distribution, and podman does not install WSL:
+# without it 'podman machine init' fails. Windows ships wsl.exe even when WSL
+# is not installed, so the test is whether it answers, not whether it is there.
+function Test-Wsl {
+  if (-not (Test-Tool 'wsl')) { return $false }
+  & wsl.exe --status *> $null
+  return ($LASTEXITCODE -eq 0)
+}
+
+Write-Host ""
+Write-Host "WSL 2" -ForegroundColor Cyan
+$wslCommand = 'wsl --install --no-distribution'
+$wslReady = Test-Wsl
+if ($wslReady) {
+  Say-Ok "WSL answers"
+} elseif (-not (Test-Tool 'wsl')) {
+  Say-Missing "wsl.exe was not found. podman needs WSL 2, which is part of Windows 10 (2004 or newer) and Windows 11."
+} else {
+  if ($Install) {
+    # Only this one command runs as an administrator. The rest of the script
+    # stays as you: winget and podman put things in your own profile, and an
+    # administrator window opened as another account would put them in its.
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $elevated = ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    $installExit = 1
+    if ($elevated) {
+      Say-Info "Installing WSL 2 ..."
+      & wsl.exe --install --no-distribution
+      $installExit = $LASTEXITCODE
+    } else {
+      Say-Info "Installing WSL 2. Windows asks you to allow it as an administrator; it runs in a window of its own."
+      try {
+        # The window stays open on a failure, so its message can be read.
+        $process = Start-Process -FilePath 'cmd.exe' -Verb RunAs -Wait -PassThru `
+          -ArgumentList '/c', 'wsl.exe --install --no-distribution || (pause & exit /b 1)'
+        $installExit = $process.ExitCode
+      } catch {
+        Say-Info "Windows did not run it as an administrator: $($_.Exception.Message)"
+      }
+    }
+    $wslReady = Test-Wsl
+    if ($wslReady) {
+      Say-Ok "WSL answers"
+    } elseif ($installExit -eq 0) {
+      # Nothing after this can be finished before the restart, so stop here.
+      Write-Host ""
+      Write-Host "WSL 2 is installed, and Windows needs a restart before it works." -ForegroundColor Yellow
+      Write-Host "Restart the PC, then run this again, the same way:"
+      Write-Host "  powershell -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Install"
+      exit 1
+    } else {
+      Say-Missing "WSL 2 could not be installed. In PowerShell opened with 'Run as administrator':  $wslCommand   Then restart the PC and run this again."
+    }
+  } else {
+    Say-Missing "WSL 2 is not installed. In PowerShell opened with 'Run as administrator':  $wslCommand   Then restart the PC."
+  }
 }
 
 Write-Host ""
@@ -130,57 +247,223 @@ if (Test-Tool 'python') {
   }
 }
 
-# --- WSL 2 -------------------------------------------------------------------
-# podman's machine is a WSL 2 distribution, and podman does not install WSL:
-# without it 'podman machine init' fails. Windows ships wsl.exe even when WSL
-# is not installed, so the test is whether it answers, not whether it is there.
-function Test-Wsl {
-  if (-not (Test-Tool 'wsl')) { return $false }
-  & wsl.exe --status *> $null
-  return ($LASTEXITCODE -eq 0)
+# --- Your repos --------------------------------------------------------------
+# Nothing here is given a GitHub sign-in. Whether a repo is there is asked
+# with git, which uses its own sign-in on this PC and asks for it in the
+# browser the first time. A repo is created by you, on GitHub's own page.
+function Ask($question, $default) {
+  if ([Console]::IsInputRedirected) { return $default }
+  $shown = $question
+  if ($default) { $shown = "$question [$default]" }
+  $answer = Read-Host $shown
+  if ([string]::IsNullOrWhiteSpace($answer)) { return $default }
+  return $answer.Trim()
+}
+
+# none: git gets no answer (not there, or this PC's sign-in cannot read it).
+# empty: there, with no branch yet. content: there, with files.
+function Get-RemoteState($url) {
+  $refs = & git ls-remote $url 2>$null
+  if ($LASTEXITCODE -ne 0) { return 'none' }
+  if (@($refs | Where-Object { "$_" -match 'refs/heads/' }).Count -gt 0) { return 'content' }
+  return 'empty'
+}
+
+function Wait-ForRepo($full, $note, $mayCarryOn) {
+  $url = "https://github.com/$full.git"
+  $parts = $full.Split('/')
+  $createUrl = "https://github.com/new?owner=$($parts[0])&name=$($parts[1])&visibility=private"
+  $state = Get-RemoteState $url
+  while ($state -eq 'none') {
+    Say-Info "$full does not answer: it is not there yet, or git's sign-in on this PC cannot read it."
+    Say-Info "Create it here, with the owner, the name and Private already filled in:"
+    Say-Info "  $createUrl"
+    Say-Info $note
+    if ([Console]::IsInputRedirected) { break }
+    $choices = "Enter = open that page;  r = look again"
+    if ($mayCarryOn) { $choices += ";  c = it is there, carry on" }
+    $choices += ";  q = stop"
+    $answer = "$(Read-Host "          $choices")".Trim().ToLower()
+    if ($answer -eq 'q') { break }
+    if ($answer -eq 'c' -and $mayCarryOn) { return 'assumed' }
+    if ($answer -eq '') {
+      Start-Process $createUrl
+      [void](Read-Host "          Press Enter when you have pressed Create")
+    }
+    $state = Get-RemoteState $url
+  }
+  return $state
+}
+
+function Test-SameRepo($originUrl, $full) {
+  $o = "$originUrl".Trim().ToLower() -replace '\.git$', '' -replace '/+$', ''
+  return ($o -match ('github\.com[:/]+' + [regex]::Escape($full.ToLower()) + '$'))
+}
+
+function Get-HeldRelease($path) {
+  $tag = & git -C $path describe --tags --abbrev=0 2>$null
+  if ($LASTEXITCODE -eq 0 -and $tag) { return "$tag".Trim() }
+  return ''
+}
+
+function Get-PublicRelease {
+  $lines = @(& git -c versionsort.suffix=- ls-remote --tags --refs --sort=-v:refname $publicUrl 2>$null)
+  if ($LASTEXITCODE -eq 0 -and $lines.Count -gt 0 -and "$($lines[0])" -match 'refs/tags/(.+)$') { return $Matches[1].Trim() }
+  return ''
+}
+
+# The cluster's stack file is yours: made once from the example, never
+# overwritten.
+function Set-StackFile($root, $cdFull) {
+  $stack = Join-Path $root "stacks\$Cluster.json"
+  $example = Join-Path $root 'stacks\example-k3s.json'
+  $utf8 = New-Object System.Text.UTF8Encoding($false)
+  if (Test-Path $stack) {
+    $text = [IO.File]::ReadAllText($stack)
+    $have = ''
+    if ($text -match '"cd_repo"\s*:\s*"([^"]*)"') { $have = $Matches[1] }
+    if ($have -ieq $cdFull) { Say-Ok "stacks/$Cluster.json names your CD repo, $cdFull" }
+    else { Say-Warn "stacks/$Cluster.json is already there and its cd_repo is '$have', not $cdFull. It was left as it is: edit that line yourself if it is wrong." }
+    return
+  }
+  if (-not (Test-Path $example)) {
+    Say-Missing "stacks/example-k3s.json is not in $root, so the stack file could not be written. Is this a copy of $publicRepo?"
+    return
+  }
+  $text = [IO.File]::ReadAllText($example)
+  $text = [regex]::Replace($text, '("cd_repo"\s*:\s*")[^"]*(")', "`${1}$cdFull`${2}")
+  $text = [regex]::Replace($text, '("cluster"\s*:\s*")[^"]*(")', "`${1}$Cluster`${2}")
+  [IO.File]::WriteAllText($stack, $text, $utf8)
+  $script:stackWritten = "stacks/$Cluster.json"
+  Say-Ok "Wrote stacks/$Cluster.json from the example, with your CD repo, $cdFull. It is not committed yet."
+}
+
+function New-Copy {
+  $namePattern = '^[A-Za-z0-9][A-Za-z0-9._-]*$'
+  $ownerName = $Owner
+  if (-not $ownerName) { $ownerName = Ask 'Your GitHub organization, or your user name' '' }
+  if ("$ownerName" -notmatch '^[A-Za-z0-9][A-Za-z0-9-]*$') {
+    Say-Missing "No GitHub organization or user name was given (letters, digits and hyphens). Give it with -Owner."
+    return ''
+  }
+  $coreName = $CoreStackRepo
+  if (-not $coreName) { $coreName = Ask 'Name for your private copy of this repo' 'core-stack' }
+  $cdName = $CdRepo
+  if (-not $cdName) { $cdName = Ask 'Name of your CD repo' 'continuous-deployment' }
+  $into = $Folder
+  if (-not $into) { $into = Ask 'Folder to clone into' (Get-Location).Path }
+  foreach ($n in $coreName, $cdName) {
+    if ("$n" -notmatch $namePattern) { Say-Missing "'$n' is not a repo name (letters, digits, dot, hyphen, underscore)."; return '' }
+  }
+  if ($Cluster -notmatch '^[a-z0-9][a-z0-9-]*$') { Say-Missing "'$Cluster' is not a cluster name (lower-case letters, digits, hyphens)."; return '' }
+  if ($coreName -ieq $cdName) { Say-Missing "The copy and the CD repo cannot be the same repo ($coreName)."; return '' }
+  $coreFull = "$ownerName/$coreName"
+  $cdFull = "$ownerName/$cdName"
+  if ($coreFull -ieq $publicRepo) { Say-Missing "$publicRepo is the public repo. Your copy goes in your own organization or account."; return '' }
+  if (-not (Test-Path $into)) { Say-Missing "The folder $into is not there."; return '' }
+  $into = (Resolve-Path $into).Path
+  $dest = Join-Path $into $coreName
+  $coreUrl = "https://github.com/$coreFull.git"
+
+  Say-Info "Your copy      $coreFull  (private), cloned to $dest"
+  Say-Info "Your CD repo   $cdFull  (private)"
+  Say-Info "git may ask you to sign in to GitHub in the browser now. This script is not given that sign-in."
+
+  # A folder from an earlier run is carried on with, when it is that clone.
+  $haveClone = $false
+  if (Test-Path $dest) {
+    $origin = ''
+    if (Test-Path (Join-Path $dest '.git')) { $origin = "$(& git -C $dest remote get-url origin 2>$null)" }
+    if (-not ((Test-SameRepo $origin $coreFull) -or (Test-SameRepo $origin $publicRepo))) {
+      Say-Missing "$dest is already there and is not a clone of $coreFull or of $publicRepo. Move it away, or choose another folder with -Folder."
+      return ''
+    }
+    $haveClone = $true
+    $fromPublic = Test-SameRepo $origin $publicRepo
+  }
+
+  $state = Wait-ForRepo $coreFull 'Leave "Add a README file" unticked: the copy must start empty.' $false
+  if ($state -eq 'none') {
+    Say-Missing "$coreFull does not answer, so your copy was not made. Create it, then run this again."
+    return ''
+  }
+
+  if ($state -eq 'content') {
+    if ($haveClone -and $fromPublic) {
+      Say-Missing "$coreFull already has files, and $dest is a clone of the public repo. Move $dest away and run this again: your copy is then cloned as it is."
+      return ''
+    }
+    if (-not $haveClone) {
+      Say-Info "$coreFull already has files: cloning it as it is ..."
+      & git clone $coreUrl $dest | Out-Host
+      if ($LASTEXITCODE -ne 0) { Say-Missing "$coreFull could not be cloned:  git clone $coreUrl `"$dest`""; return '' }
+    }
+    if (-not (Test-Path (Join-Path $dest 'examples\k3s\setup.sh'))) {
+      Say-Missing "$coreFull has no examples/k3s/setup.sh: it is not a copy of $publicRepo. Choose another name with -CoreStackRepo."
+      return ''
+    }
+    Say-Ok "Your copy $coreFull is cloned at $dest"
+    $held = Get-HeldRelease $dest
+    $latest = Get-PublicRelease
+    if ($held -and $latest -and $held -eq $latest) {
+      Say-Ok "It holds $held, the newest public release"
+    } elseif ($held) {
+      Say-Warn "Your copy holds $held; the public repo is at $latest. This script does not update a copy."
+    } else {
+      Say-Warn "Your copy has no release tag, so its release cannot be told (the public repo is at $latest). This script does not update a copy."
+    }
+  } else {
+    if (-not $haveClone) {
+      Say-Info "Cloning $publicRepo to $dest ..."
+      & git clone $publicUrl $dest | Out-Host
+      if ($LASTEXITCODE -ne 0) { Say-Missing "The public repo could not be cloned:  git clone $publicUrl `"$dest`""; return '' }
+    }
+    & git -C $dest remote set-url origin $coreUrl | Out-Host
+    Say-Info "Pushing it to $coreFull ..."
+    & git -C $dest push -u origin main --follow-tags | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+      Say-Missing "The push to $coreFull did not finish (see the message above). When it is put right:  git -C `"$dest`" push -u origin main --follow-tags"
+      return ''
+    }
+    $held = Get-HeldRelease $dest
+    if ($held) { Say-Ok "Your copy $coreFull holds $held and is cloned at $dest" }
+    else { Say-Ok "Your copy $coreFull is made, and cloned at $dest" }
+  }
+
+  $cdState = Wait-ForRepo $cdFull 'Tick "Add a README file": the CD repo needs a first commit.' $true
+  if ($cdState -eq 'none') {
+    Say-Missing "Your CD repo $cdFull does not answer. Create it (private, with a README), then run this again."
+  } elseif ($cdState -eq 'empty') {
+    Say-Missing "Your CD repo $cdFull has no first commit. Add a README file to it on GitHub, then run this again."
+  } elseif ($cdState -eq 'assumed') {
+    Say-Warn "Your CD repo $cdFull was not seen by git on this PC; carried on because you said it is there."
+  } else {
+    Say-Ok "Your CD repo $cdFull answers"
+  }
+
+  Set-StackFile $dest $cdFull
+  return $dest
 }
 
 Write-Host ""
-Write-Host "WSL 2" -ForegroundColor Cyan
-$wslCommand = 'wsl --install --no-distribution'
-$wslReady = Test-Wsl
-if ($wslReady) {
-  Say-Ok "WSL answers"
-} elseif (-not (Test-Tool 'wsl')) {
-  Say-Missing "wsl.exe was not found. podman needs WSL 2, which is part of Windows 10 (2004 or newer) and Windows 11."
-} else {
-  if ($Install) {
-    # Only this one command runs as an administrator. The rest of the script
-    # stays as you: winget and podman put things in your own profile, and an
-    # administrator window opened as another account would put them in its.
-    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-    $elevated = ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-    $installExit = 1
-    if ($elevated) {
-      Say-Info "Installing WSL 2 ..."
-      & wsl.exe --install --no-distribution
-      $installExit = $LASTEXITCODE
-    } else {
-      Say-Info "Installing WSL 2. Windows asks you to allow it as an administrator; it runs in a window of its own."
-      try {
-        # The window stays open on a failure, so its message can be read.
-        $process = Start-Process -FilePath 'cmd.exe' -Verb RunAs -Wait -PassThru `
-          -ArgumentList '/c', 'wsl.exe --install --no-distribution || (pause & exit /b 1)'
-        $installExit = $process.ExitCode
-      } catch {
-        Say-Info "Windows did not run it as an administrator: $($_.Exception.Message)"
-      }
-    }
-    $wslReady = Test-Wsl
-    if ($wslReady) {
-      Say-Ok "WSL answers"
-    } elseif ($installExit -eq 0) {
-      Say-Missing "WSL 2 was installed and Windows needs a restart. Restart the PC, then run this again."
-    } else {
-      Say-Missing "WSL 2 could not be installed. In PowerShell opened with 'Run as administrator':  $wslCommand   Then restart the PC and run this again."
-    }
+Write-Host "Your repos" -ForegroundColor Cyan
+if ($standalone) {
+  if (-not $Install) {
+    Say-Missing "This is not run from a clone of your copy of $publicRepo. With -Install this script makes that copy and clones it."
+  } elseif (-not (Test-Tool 'git')) {
+    Say-Missing "git is needed to make your copy. Put the tools above right, then run this again."
   } else {
-    Say-Missing "WSL 2 is not installed. In PowerShell opened with 'Run as administrator':  $wslCommand   Then restart the PC."
+    $repoRoot = New-Copy
+  }
+} else {
+  $origin = ''
+  if (Test-Tool 'git') { $origin = "$(& git -C $repoRoot remote get-url origin 2>$null)" }
+  if (Test-SameRepo $origin $publicRepo) {
+    Say-Missing "This clone's origin is the public repo. Create a private, empty repo of your own (https://github.com/new?name=core-stack&visibility=private), then:  git remote set-url origin https://github.com/<owner>/core-stack.git;  git push -u origin main --follow-tags"
+  } elseif ($origin) {
+    Say-Ok "This clone's origin is $origin"
+  } else {
+    Say-Warn "This clone's origin could not be read."
   }
 }
 
@@ -252,10 +535,14 @@ if (-not $SkipHeadlamp -and (Test-Tool 'az')) {
 # --- The identity bootstrap ---------------------------------------------------
 # setup.sh runs its create-headlamp-app.sh for Headlamp's sign-in, and looks
 # for the checkout next to this repo.
-if (-not $SkipHeadlamp) {
+if (-not $SkipHeadlamp -and -not $repoRoot) {
   Write-Host ""
   Write-Host "Identity bootstrap" -ForegroundColor Cyan
-  $parent = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
+  Say-Info "It is cloned next to your copy, once your copy is cloned."
+} elseif (-not $SkipHeadlamp) {
+  Write-Host ""
+  Write-Host "Identity bootstrap" -ForegroundColor Cyan
+  $parent = Split-Path $repoRoot -Parent
   $identityDir = Join-Path $parent 'gitopsmanager-identity-bootstrap'
   $identityUrl = 'https://github.com/gitopsmanager/gitopsmanager-identity-bootstrap.git'
   $identityScript = Join-Path $identityDir 'entra\headlamp-oidc\create-headlamp-app.sh'
@@ -296,13 +583,22 @@ Write-Host ""
 if ($problems.Count -eq 0) {
   Write-Host "Everything the setup needs is here." -ForegroundColor Green
   if ($warnings.Count -gt 0) { Write-Host "$($warnings.Count) warning(s) above." -ForegroundColor Yellow }
-  Write-Host "Next, in Git Bash: follow the steps in examples/k3s/README.md, from 'The stack file'."
+  Write-Host "Next, in Git Bash:"
+  Write-Host "  cd $($repoRoot -replace '\\', '/')"
+  if ($stackWritten) {
+    Write-Host "  git add $stackWritten"
+    Write-Host "  git commit -m `"$Cluster stack file`""
+    Write-Host "  git push"
+    Write-Host "Then follow examples/k3s/README.md from 'Fill the image cache'."
+  } else {
+    Write-Host "Then follow the steps in examples/k3s/README.md."
+  }
   exit 0
 }
 Write-Host "$($problems.Count) thing(s) to put right:" -ForegroundColor Red
 foreach ($p in $problems) { Write-Host "  - $p" }
 if (-not $Install) {
   Write-Host ""
-  Write-Host "Run each command above, or let this script install the tools:  .\prereqs.ps1 -Install"
+  Write-Host "Run each command above, or let this script do it:  powershell -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Install"
 }
 exit 1

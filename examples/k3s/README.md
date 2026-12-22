@@ -21,16 +21,21 @@ Everything below is run from a clone of **your own copy** of this repo, so
 make the two repos first. Both go in the same GitHub account or organization,
 and you need admin rights on both.
 
+On Windows the prerequisites script makes both for you: see
+[Windows: one script](#windows-one-script). On macOS and Linux:
+
 **1. A private copy of this repo, cloned to your PC.** The workflows run
 there, and the runner on your PC is registered on it. On GitHub, create a new
-**private**, empty repo (no README), for example `client/client-core-stack`.
-Then:
+**private**, empty repo (no README), for example `client/core-stack`.
+[This link](https://github.com/new?name=core-stack&visibility=private) opens
+GitHub's page with the name and Private filled in; choose your organization
+under **Owner**. Then:
 
 ```bash
-git clone https://github.com/gitopsmanager/core-stack.git client-core-stack
-cd client-core-stack
-git remote set-url origin https://github.com/client/client-core-stack.git
-git push -u origin main
+git clone https://github.com/gitopsmanager/core-stack.git
+cd core-stack
+git remote set-url origin https://github.com/client/core-stack.git
+git push -u origin main --follow-tags
 ```
 
 Keep it private. A runner on your own PC takes the jobs of the repo it is
@@ -39,8 +44,61 @@ starts one.
 
 **2. A CD repo.** The stack's rendered files are committed there, and Argo CD
 reads them from it. On GitHub, create a new **private** repo, for example
-`client/client-cd`, and tick **Add a README file** so that it has a first
-commit. Nothing else goes in it.
+`client/continuous-deployment`
+([this link](https://github.com/new?name=continuous-deployment&visibility=private)),
+and tick **Add a README file** so that it has a first commit. Nothing else
+goes in it.
+
+A copy is made once. Nothing here brings a copy up to a newer release: with a
+subscription the GUI's sync does that, and it leaves your own files (your
+stack file) as they are.
+
+### Windows: one script
+
+A new Windows PC needs nothing first, not even git. In PowerShell, in the
+folder your clones live in:
+
+```powershell
+irm https://raw.githubusercontent.com/gitopsmanager/core-stack/main/examples/k3s/prereqs.ps1 -OutFile prereqs.ps1
+powershell -ExecutionPolicy Bypass -File .\prereqs.ps1 -Install
+```
+
+The first line saves the script next to you, so you can read it before you
+run it. `-ExecutionPolicy Bypass` lets this one run start a script that is
+not signed; it changes no setting on the PC. What the script does, in order:
+
+1. **WSL 2.** When it is missing it is installed (Windows asks you to allow
+   that one step as an administrator) and the script stops. Restart the PC
+   and run the second line again.
+2. **The tools**, with winget: Git, podman, kubectl, helm, terraform, python,
+   mkcert and the Azure CLI.
+3. **Your repos.** It asks for your GitHub organization (or user name), the
+   name for your copy (`core-stack`), the name of your CD repo
+   (`continuous-deployment`) and the folder to clone into. For a repo that
+   does not answer it shows GitHub's create page, with the owner, the name
+   and Private filled in, and opens it when you press Enter: you press
+   **Create**. Leave **Add a README file** unticked for the copy and tick it
+   for the CD repo.
+4. **Your copy.** It clones the public repo into `<folder>\core-stack`,
+   points that clone at your copy and pushes. A copy that already has files
+   is cloned as it is, and the script says which release it holds: it never
+   updates one.
+5. **The stack file.** It writes `stacks/k3s-local.json` from the example
+   with your CD repo in it, and tells you the three git commands that commit
+   it. A stack file that is already there is never changed.
+6. **podman's machine, the Azure CLI's sign-in, the identity bootstrap, the
+   ports**, as below.
+
+The script is given no GitHub sign-in and no token. The clone and the push
+are git's own, and git asks you to sign in, in the browser, the first time.
+"Does not answer" means git on this PC got no answer: the repo is not there,
+or git's sign-in cannot read it.
+
+Give the answers on the command line to be asked nothing: `-Owner`,
+`-CoreStackRepo`, `-CdRepo`, `-Folder`, `-Cluster`.
+
+Run from a clone (`.\examples\k3s\prereqs.ps1`), the same script checks the
+PC and leaves the repos alone.
 
 The setup is given no GitHub sign-in and no token for these. It reads the
 first from the clone it runs in and the second from the stack file, and the
@@ -81,7 +139,7 @@ command for each thing that is missing:
 
 | PC | Check | Install what is missing |
 |---|---|---|
-| Windows (PowerShell) | `.\prereqs.ps1` | `.\prereqs.ps1 -Install` (winget) |
+| Windows (PowerShell) | `.\prereqs.ps1` | `.\prereqs.ps1 -Install` (winget; see [Windows: one script](#windows-one-script)) |
 | macOS | `bash prereqs-macos.sh` | `bash prereqs-macos.sh --install` (Homebrew) |
 | Linux with apt (Ubuntu, Debian) | `bash prereqs-linux.sh` | `bash prereqs-linux.sh --install` (apt-get, with sudo) |
 
@@ -94,6 +152,9 @@ can be run again at any time: what is already there is left alone.
 
 If PowerShell refuses to run scripts:
 `powershell -ExecutionPolicy Bypass -File .\prereqs.ps1`.
+
+On Windows the script looks at WSL 2 first, and stops when it has just
+installed it: nothing after that can be finished before the restart.
 
 No script can do these for you:
 
@@ -161,6 +222,9 @@ In your copy of this repo, copy
 `stacks/k3s-local.json` and set `cd_repo` to your CD repo. Leave
 `cd_app_client_id` for step 4. Commit and push.
 
+On Windows the prerequisites script has written this file already: commit
+and push it.
+
 ### 2. Fill the image cache
 
 The cluster takes its images from a registry container on this PC,
@@ -188,8 +252,8 @@ It works out your two repos and shows them before it makes anything, for you
 to confirm:
 
 ```
-  Core-stack repo   client/client-core-stack   (from this clone's origin)
-  CD repo           client/client-cd   (from stacks/k3s-local.json)
+  Core-stack repo   client/core-stack   (from this clone's origin)
+  CD repo           client/continuous-deployment   (from stacks/k3s-local.json)
   Owner             client, an organization
 ```
 

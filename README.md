@@ -41,38 +41,57 @@ cloud's bootstrap repo. k3s has no bootstrap repo: its setup is here, in
 
 No cloud account, and you stay in your copy of this repo. Each step links to
 its full instructions in [examples/k3s/README.md](examples/k3s/README.md).
-The commands use `client/client-core-stack` and `client/client-cd` for your
-two repos: edit as needed.
+The commands use `client/core-stack` and `client/continuous-deployment` for
+your two repos: edit as needed.
 
 The setup is given no GitHub sign-in and no token. You approve two things
 yourself in the browser: a GitHub App that can write to your CD repo and
 nothing else, and a runner on your copy of this repo.
 
+**On Windows, one script does steps 1 to 4.** A new PC needs nothing first.
+In PowerShell, in the folder your clones live in:
+
+```powershell
+irm https://raw.githubusercontent.com/gitopsmanager/core-stack/main/examples/k3s/prereqs.ps1 -OutFile prereqs.ps1
+powershell -ExecutionPolicy Bypass -File .\prereqs.ps1 -Install
+```
+
+The first line saves the script, so you can read it before you run it. It
+installs WSL 2 when that is missing and stops: restart the PC and run the
+second line again. It then installs Git and the other tools, asks for your
+GitHub organization and the names of your two repos, opens GitHub's page to
+create each one that is not there yet (you press **Create**), clones your
+copy and writes the stack file. It is given no GitHub sign-in: git asks you
+for its own, in the browser. `-ExecutionPolicy Bypass` lets this one run
+start a script that is not signed, and changes no setting on the PC. When it
+ends with nothing to put right, commit the stack file as it says and go on
+from step 5. See [examples/k3s/README.md](examples/k3s/README.md#windows-one-script).
+
+**On macOS and Linux**, steps 1 to 4 by hand:
+
 1. **[Make a private copy of this repo and clone it](examples/k3s/README.md#your-two-repos).**
    The workflows run in your copy, and a runner on your PC is registered on
-   it, so keep it private. On GitHub, create a new private, empty repo, then:
+   it, so keep it private. On GitHub, create a new private, empty repo
+   ([this link](https://github.com/new?name=core-stack&visibility=private)
+   fills in the name and Private; choose your organization under **Owner**),
+   then:
 
    ```bash
-   git clone https://github.com/gitopsmanager/core-stack.git client-core-stack
-   cd client-core-stack
-   git remote set-url origin https://github.com/client/client-core-stack.git
-   git push -u origin main
+   git clone https://github.com/gitopsmanager/core-stack.git
+   cd core-stack
+   git remote set-url origin https://github.com/client/core-stack.git
+   git push -u origin main --follow-tags
    ```
 
 2. **[Create your CD repo](examples/k3s/README.md#your-two-repos).** On
-   GitHub, a new private repo in the same account or organization, for
-   example `client/client-cd`, with **Add a README file** ticked. The stack's
-   rendered files are committed there.
+   GitHub, a new private repo in the same account or organization
+   ([this link](https://github.com/new?name=continuous-deployment&visibility=private)),
+   with **Add a README file** ticked. The stack's rendered files are
+   committed there.
 
 3. **[Get the PC ready](examples/k3s/README.md#what-you-need).** The script
    installs the tools and podman. You must accept mkcert, which makes a
    certificate authority on your PC and adds it to the PC's trusted list.
-
-   Windows, in PowerShell:
-
-   ```powershell
-   .\examples\k3s\prereqs.ps1 -Install
-   ```
 
    macOS:
 
@@ -99,7 +118,7 @@ nothing else, and a runner on your copy of this repo.
    Edit `stacks/k3s-local.json` and set your CD repo:
 
    ```json
-   "cd_repo": "client/client-cd",
+   "cd_repo": "client/continuous-deployment",
    ```
 
    Commit and push:
