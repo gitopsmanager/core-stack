@@ -6,12 +6,12 @@ names one. Same names the agent and the Let's Encrypt pipelines use.
 {{- define "gom-headlamp.zoneCertRemoteKey" -}}
 {{- if .Values.zoneCert.remoteKey -}}
 {{- .Values.zoneCert.remoteKey -}}
-{{- else if and (eq .Values.global.gom.cloud "aws") (not .Values.global.gom.local) -}}
+{{- else if eq .Values.global.gom.cloud "aws" -}}
 /EKSManagerZones/{{ required "global.gom.zonePrefix is required" .Values.global.gom.zonePrefix }}-dns-zone-certs
-{{- else if or .Values.global.gom.local (has .Values.global.gom.cloud (list "azure" "gcp")) -}}
+{{- else if has .Values.global.gom.cloud (list "azure" "gcp" "local") -}}
 {{ required "global.gom.zonePrefix is required" .Values.global.gom.zonePrefix }}-dns-zone-certs
 {{- else -}}
-{{- fail "global.gom.cloud must be aws, azure or gcp" -}}
+{{- fail "global.gom.cloud must be aws, azure, gcp or local" -}}
 {{- end -}}
 {{- end -}}
 
@@ -24,12 +24,12 @@ beside the other bootstrap secrets.
 {{- define "gom-headlamp.oidcRemoteKey" -}}
 {{- if .Values.oidc.remoteKey -}}
 {{- .Values.oidc.remoteKey -}}
-{{- else if and (eq .Values.global.gom.cloud "aws") (not .Values.global.gom.local) -}}
+{{- else if eq .Values.global.gom.cloud "aws" -}}
 /EKSManagerBootstrap/headlamp-oidc
-{{- else if or .Values.global.gom.local (has .Values.global.gom.cloud (list "azure" "gcp")) -}}
+{{- else if has .Values.global.gom.cloud (list "azure" "gcp" "local") -}}
 global-headlamp-oidc
 {{- else -}}
-{{- fail "global.gom.cloud must be aws, azure or gcp" -}}
+{{- fail "global.gom.cloud must be aws, azure, gcp or local" -}}
 {{- end -}}
 {{- end -}}
 

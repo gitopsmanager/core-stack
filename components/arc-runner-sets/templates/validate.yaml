@@ -13,8 +13,8 @@ set would register in the wrong place or silently lose a setting:
     instance release exactly one, the one instance.* records.
 */ -}}
 {{- $g := .Values.global.gom -}}
-{{- if not (has $g.cloud (list "aws" "azure" "gcp")) -}}
-{{- fail (printf "global.gom.cloud must be aws, azure or gcp, got %q" $g.cloud) -}}
+{{- if not (has $g.cloud (list "aws" "azure" "gcp" "local")) -}}
+{{- fail (printf "global.gom.cloud must be aws, azure, gcp or local, got %q" $g.cloud) -}}
 {{- end -}}
 {{- $_ := required "global.gom.cluster is required" $g.cluster -}}
 {{- $org := required "global.gom.githubOrg is required" $g.githubOrg -}}

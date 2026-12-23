@@ -9,7 +9,7 @@ description: >
 
 inputs:
   cloud:
-    description: aws | azure | gcp
+    description: aws | azure | gcp | local
     required: true
   # AWS
   aws_region:
@@ -74,16 +74,24 @@ inputs:
 runs:
   using: composite
   steps:
-    # A local test cluster (k3s; examples/k3s): the runner's own environment
-    # says so, GOM_LOCAL_CLUSTER=true. There is no cloud to sign in to, so
-    # every step below is skipped; kube-context then refuses any cluster that
-    # is not k3s. Never set on a cloud runner.
+    # A local test cluster (k3s; examples/k3s) has no cloud: its settings say
+    # cloud "local", and its runner's own environment says
+    # GOM_LOCAL_CLUSTER=true. The two must agree, so a local cluster's
+    # settings never reach a cloud runner and a cloud's never reach the local
+    # one. There is nothing to sign in to, so every step below is skipped;
+    # kube-context then refuses any cluster that is not k3s.
     - name: Local cluster
       shell: bash
+      env:
+        CLOUD: ${{ inputs.cloud }}
       run: |
         if [ "${GOM_LOCAL_CLUSTER:-}" = true ]; then
+          [ "$CLOUD" = local ] || { echo "::error::This runner is a local test cluster's (GOM_LOCAL_CLUSTER=true), and the cluster's settings say cloud '$CLOUD'. A local cluster's stack file says \"cloud\": \"local\"."; exit 1; }
           echo "GOM_LOCAL_CLUSTER=true" >> "$GITHUB_ENV"
-          echo "GOM_LOCAL_CLUSTER=true on this runner: a local test cluster, no cloud sign-in."
+          echo "A local test cluster: no cloud sign-in."
+        elif [ "$CLOUD" = local ]; then
+          echo "::error::The cluster's settings say cloud 'local', and this runner is not a local test cluster's (it has no GOM_LOCAL_CLUSTER=true). A local cluster's jobs run on its own runner (examples/k3s)."
+          exit 1
         fi
 
     - name: Check inputs

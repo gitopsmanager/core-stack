@@ -1,9 +1,9 @@
 # Copyright (c) 2026 GitOps Manager, S.L.
 # SPDX-License-Identifier: Apache-2.0
 # The addresses a cluster serves, written to the run's summary as one table:
-# what it is, the link, how to sign in. Called last by install-core-stack, so
-# the table is at the foot of the run's page, under the components' own
-# summaries.
+# what it is, the link, how to sign in. Called last by install-core-stack, and
+# the only summary that run has: under the addresses is one line per job, its
+# result and a link to its log, where each component's own details are.
 #
 # Read from the cluster (tools/addresses.py): Traefik's routes and Ingresses as
 # they are when this runs. A component that was skipped is not listed, and an
@@ -29,7 +29,7 @@ on:
         type: string
         required: true
       cloud:
-        description: aws | azure | gcp
+        description: aws | azure | gcp | local
         type: string
         required: true
       cluster:
@@ -98,6 +98,7 @@ on:
 permissions:
   contents: read
   id-token: write   # only used with aws_auth/azure_auth/gcp_auth = oidc
+  actions: read     # the run's own jobs, for the table of what ran
 
 jobs:
   addresses:
@@ -141,9 +142,13 @@ jobs:
           gcp_project: ${{ inputs.gcp_project }}
           gcp_location: ${{ inputs.gcp_location }}
 
+      # if: always(): the jobs table is wanted most when the cluster could not
+      # be reached. The tool itself never fails.
       - name: Write the addresses to the summary
+        if: always()
         shell: bash
         env:
           CLUSTER: ${{ inputs.cluster }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          python3 core-stack/tools/addresses.py --cluster "$CLUSTER" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 core-stack/tools/addresses.py --cluster "$CLUSTER" --jobs | tee -a "$GITHUB_STEP_SUMMARY"

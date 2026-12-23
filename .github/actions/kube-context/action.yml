@@ -10,7 +10,7 @@ description: >
 
 inputs:
   cloud:
-    description: aws | azure | gcp
+    description: aws | azure | gcp | local
     required: true
   cluster:
     description: Cluster name.

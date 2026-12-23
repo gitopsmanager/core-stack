@@ -10,7 +10,7 @@ set -euo pipefail
 : "${CHART_DIR:?}" "${RELEASE:?}" "${COMPONENT:?}" "${NAMESPACE:?}" "${CLOUD:?}" "${ENVIRONMENT:?}" "${CLUSTER:?}" "${OUTPUT_DIR:?}"
 
 [ -f "$CHART_DIR/Chart.yaml" ] || { echo "::error::No Chart.yaml in $CHART_DIR"; exit 1; }
-case "$CLOUD" in aws|azure|gcp) ;; *) echo "::error::cloud must be aws, azure or gcp, got '$CLOUD'"; exit 1 ;; esac
+case "$CLOUD" in aws|azure|gcp|local) ;; *) echo "::error::cloud must be aws, azure, gcp or local, got '$CLOUD'"; exit 1 ;; esac
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 names=(--cloud "$CLOUD" --environment "$ENVIRONMENT" --cluster "$CLUSTER" --component "$COMPONENT" --release "$RELEASE")
 
@@ -38,7 +38,8 @@ rm -rf "$OUTPUT_DIR"
 mkdir -p "$OUTPUT_DIR"
 
 # Values, last wins: ours (values.yaml, values-subscription.yaml in the
-# subscription's copy only, values-<cloud>.yaml), then the client's
+# subscription's copy only, values-<cloud>.yaml; the cloud is "local" on a
+# local test cluster, examples/k3s), then the client's
 # (values.<environment>.yaml, values.<cluster>.yaml). Copied into the folder
 # first; the render reads the copies, so the CD repo holds what was used.
 python3 "$here/layout.py" stage --chart-dir "$CHART_DIR" --client-dir "${CLIENT_DIR:-}" --out-dir "$OUTPUT_DIR" "${names[@]}" >/dev/null
@@ -94,13 +95,6 @@ for k, v in d.items():
   while IFS= read -r kv; do
     [ -n "$kv" ] && args+=(--set-string "$kv")
   done <<< "$b64_lines"
-fi
-
-# A local test cluster (GOM_LOCAL_CLUSTER=true on the runner; examples/k3s).
-# A render never sees the cluster, so the charts are told: the secret store
-# and the StorageClass are the cluster's own instead of a cloud's.
-if [ "${GOM_LOCAL_CLUSTER:-}" = true ]; then
-  args+=(--set global.gom.local=true)
 fi
 
 printf '%s\n' "${files[@]}" | sed 's/^/values: /'

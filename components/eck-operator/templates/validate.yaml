@@ -6,8 +6,8 @@ the component can't work without is missing or would break a cluster the agent
 installed.
 */ -}}
 {{- $g := .Values.global.gom -}}
-{{- if not (has $g.cloud (list "aws" "azure" "gcp")) -}}
-{{- fail (printf "global.gom.cloud must be aws, azure or gcp, got %q: it picks the default-retain StorageClass" $g.cloud) -}}
+{{- if not (has $g.cloud (list "aws" "azure" "gcp" "local")) -}}
+{{- fail (printf "global.gom.cloud must be aws, azure, gcp or local, got %q: it picks the default-retain StorageClass" $g.cloud) -}}
 {{- end -}}
 {{- $_ := required "global.gom.cluster is required" $g.cluster -}}
 {{- if ne .Release.Namespace "elastic-system" -}}

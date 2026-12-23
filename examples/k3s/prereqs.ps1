@@ -22,35 +22,47 @@
       irm https://raw.githubusercontent.com/gitopsmanager/core-stack/main/examples/k3s/prereqs.ps1 -OutFile prereqs.ps1
       powershell -ExecutionPolicy Bypass -File .\prereqs.ps1 -Install
 
-  It installs WSL 2 first when it is missing, and stops: restart the PC and
-  run the same line again. Then it installs Git and the other tools, and asks
-  for your GitHub organization (or user name), the name for your private copy
-  of this repo (core-stack), the name of your CD repo (continuous-deployment)
-  and the folder to clone into. For a repo that does not answer it opens
-  GitHub's page to create it, with the owner, the name and Private filled in:
-  you press Create. It then clones the public repo into <folder>\<name>,
-  points that clone at your copy and pushes, and writes the cluster's stack
-  file with your CD repo in it. A copy that already has files is cloned as it
-  is: this script never updates one.
+  In this order:
 
-  It is given no GitHub sign-in and no token. The clone and the push are
-  git's, and git asks you to sign in itself, in the browser, the first time.
+  1. WSL 2, with Windows' Virtual Machine Platform. When either is missing it
+     installs them and stops: restart the PC and run the same line again.
+  2. Git and the other tools, with winget.
+  3. podman's machine. Everything about the PC is finished before GitHub
+     comes into it.
+  4. Your two repos. It asks for your GitHub organization (or user name), the
+     name for your private copy of this repo (core-stack), the name of your
+     CD repo (continuous-deployment) and the folder to clone into. For a repo
+     that does not answer it opens GitHub's page to create it, with the
+     owner, the name and Private filled in: you press Create. It then clones
+     the public repo into <folder>\<name>, points that clone at your copy and
+     pushes. A copy that already has files is cloned as it is: this script
+     never updates one.
+  5. Headlamp. It asks whether you have an Entra tenant you administer, which
+     Headlamp's sign-in needs. Yes: it installs the Azure CLI. No: Headlamp
+     is left out of the cluster.
+  6. The cluster's stack file, written with your CD repo and your answer
+     about Headlamp.
+
+  It is given no GitHub sign-in and no token. Looking for your repos, the
+  clone and the push are git's, and git asks you to sign in itself, in the
+  browser, the first time. The script says so, and why, before that happens.
 
   FROM A CLONE of your copy (examples\k3s\prereqs.ps1) it checks the PC and
   leaves the repos alone.
 
   Without -Install it only looks, and prints the command for each thing that
-  is missing. With -Install it installs the missing tools with winget, clones
-  the identity bootstrap next to your copy, makes podman's machine when there
-  is none (rootful) and starts it when it is stopped. It never changes a
-  machine that already exists, never edits .wslconfig, never signs you in and
-  never overwrites a stack file that is there: it says what to run.
+  is missing. With -Install it installs the missing tools with winget, makes
+  podman's machine when there is none (rootful) and starts it when it is
+  stopped. It never changes a machine that already exists, never edits
+  .wslconfig, never signs you in and never overwrites a stack file that is
+  there: it says what to run.
 
-  podman's machine runs in WSL 2. When WSL 2 is not installed, -Install
-  installs it (wsl --install --no-distribution). That one command needs an
-  administrator, so Windows asks you to allow it; nothing else in this script
-  does, and the script itself is best run in an ordinary window. Windows then
-  needs a restart, so the script stops there: run it again after the restart.
+  podman's machine runs in WSL 2, which needs Windows' Virtual Machine
+  Platform. When either is missing, -Install installs them (wsl --install
+  --no-distribution). That one command needs an administrator, so Windows
+  asks you to allow it; nothing else in this script does, and the script
+  itself is best run in an ordinary window. Windows then needs a restart, so
+  the script stops there: run it again after the restart.
 
   Run it again at any time. What is already there is left alone.
 
@@ -60,9 +72,13 @@
 .PARAMETER Install
   Install what is missing, and (run on its own) make and clone your copy.
 
+.PARAMETER WithHeadlamp
+  Answers the Headlamp question with yes: you have an Entra tenant you
+  administer. The Azure CLI is installed, and the stack file installs Headlamp.
+
 .PARAMETER SkipHeadlamp
-  You will pass --skip-headlamp to the setup: no Azure CLI, no identity
-  bootstrap.
+  Answers the Headlamp question with no: no Azure CLI, and the stack file
+  leaves Headlamp out. A stack file that is already there decides instead.
 
 .PARAMETER Owner
   Your GitHub organization or user name. Asked for when not given.
@@ -83,6 +99,7 @@
 [CmdletBinding()]
 param(
   [switch]$Install,
+  [switch]$WithHeadlamp,
   [switch]$SkipHeadlamp,
   [string]$Owner = '',
   [string]$CoreStackRepo = '',
@@ -112,6 +129,45 @@ function Test-Tool($command) {
   return [bool](Get-Command $command -ErrorAction SilentlyContinue)
 }
 
+$rerunLine = "powershell -ExecutionPolicy Bypass -File `"$PSCommandPath`""
+if ($Install) { $rerunLine += ' -Install' }
+
+# You asked to stop: nothing more is checked or made.
+function Stop-Now($why) {
+  Write-Host ""
+  Write-Host "Stopped: $why" -ForegroundColor Yellow
+  Write-Host "Nothing more was done. What is already in place is kept; to carry on, run this again:"
+  Write-Host "  $rerunLine"
+  exit 1
+}
+
+# Install one program with winget, when it is not there. True when it is there
+# afterwards.
+function Install-Tool($tool) {
+  $found = Test-Tool $tool.Command
+  # Windows ships a 'python' that only opens the Store. It is not Python.
+  if ($found -and $tool.Command -eq 'python') {
+    $source = (Get-Command python).Source
+    if ($source -like '*\WindowsApps\*') {
+      & python --version *> $null
+      if ($LASTEXITCODE -ne 0) { $found = $false }
+    }
+  }
+  if (-not $found -and $Install -and $script:haveWinget) {
+    Say-Info "Installing $($tool.Name) ..."
+    & winget install --id $tool.Id --exact --source winget --accept-package-agreements --accept-source-agreements
+    Update-SessionPath
+    $found = Test-Tool $tool.Command
+    if (-not $found) {
+      Say-Warn "$($tool.Name) was installed but is not on this window's PATH yet. Open a new PowerShell window and run this again."
+      return $false
+    }
+  }
+  if ($found) { Say-Ok $tool.Name }
+  else { Say-Missing "$($tool.Name):  winget install --id $($tool.Id) --exact" }
+  return $found
+}
+
 # name, the command it puts on the PATH, its winget id
 $tools = @(
   @{ Name = 'Git for Windows (Git Bash, openssl)'; Command = 'git';       Id = 'Git.Git' },
@@ -122,9 +178,8 @@ $tools = @(
   @{ Name = 'python';                              Command = 'python';    Id = 'Python.Python.3.13' },
   @{ Name = 'mkcert';                              Command = 'mkcert';    Id = 'FiloSottile.mkcert' }
 )
-if (-not $SkipHeadlamp) {
-  $tools += @{ Name = 'Azure CLI'; Command = 'az'; Id = 'Microsoft.AzureCLI' }
-}
+# Only for Headlamp, and only once you have said you want it (below).
+$azureCli = @{ Name = 'Azure CLI'; Command = 'az'; Id = 'Microsoft.AzureCLI' }
 
 # --- Where this runs ---------------------------------------------------------
 # In a clone, this file is examples\k3s\prereqs.ps1 and setup.sh is beside it.
@@ -133,6 +188,7 @@ $publicRepo = 'gitopsmanager/core-stack'
 $publicUrl = "https://github.com/$publicRepo.git"
 $repoRoot = ''
 $stackWritten = ''
+$cdFull = ''
 if ((Test-Path (Join-Path $PSScriptRoot 'setup.sh')) -and (Test-Path (Join-Path $PSScriptRoot '..\..\.git'))) {
   $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 }
@@ -140,94 +196,105 @@ $standalone = -not $repoRoot
 
 # --- WSL 2 -------------------------------------------------------------------
 # podman's machine is a WSL 2 distribution, and podman does not install WSL:
-# without it 'podman machine init' fails. Windows ships wsl.exe even when WSL
-# is not installed, so the test is whether it answers, not whether it is there.
-function Test-Wsl {
+# without it 'podman machine init' fails. Two things have to be true.
+#   - wsl.exe answers. Windows ships wsl.exe even when WSL is not installed,
+#     so the test is whether it answers, not whether it is there.
+#   - Windows' Virtual Machine Platform is on AND running. WSL can answer
+#     without it, and podman then fails with HCS_E_SERVICE_NOT_AVAILABLE. The
+#     feature is read from Windows (no administrator needed); the service
+#     behind it, vmcompute, is only there after the restart that follows
+#     turning the feature on.
+function Test-WslAnswers {
   if (-not (Test-Tool 'wsl')) { return $false }
   & wsl.exe --status *> $null
   return ($LASTEXITCODE -eq 0)
+}
+# 'on', 'off', or 'unknown' when Windows does not say.
+function Get-VmPlatform {
+  $feature = Get-CimInstance -ClassName Win32_OptionalFeature -Filter "Name='VirtualMachinePlatform'" -ErrorAction SilentlyContinue
+  if (-not $feature) { return 'unknown' }
+  if ($feature.InstallState -eq 1) { return 'on' }
+  return 'off'
+}
+function Test-VmService {
+  return [bool](Get-Service -Name 'vmcompute' -ErrorAction SilentlyContinue)
+}
+function Stop-ForRestart {
+  Write-Host ""
+  Write-Host "WSL 2 is installed, and Windows needs a restart before it works." -ForegroundColor Yellow
+  Write-Host "Restart the PC, then run this again, the same way:"
+  Write-Host "  $rerunLine"
+  exit 1
 }
 
 Write-Host ""
 Write-Host "WSL 2" -ForegroundColor Cyan
 $wslCommand = 'wsl --install --no-distribution'
-$wslReady = Test-Wsl
-if ($wslReady) {
-  Say-Ok "WSL answers"
-} elseif (-not (Test-Tool 'wsl')) {
+$wslReady = $false
+if (-not (Test-Tool 'wsl')) {
   Say-Missing "wsl.exe was not found. podman needs WSL 2, which is part of Windows 10 (2004 or newer) and Windows 11."
 } else {
-  if ($Install) {
-    # Only this one command runs as an administrator. The rest of the script
-    # stays as you: winget and podman put things in your own profile, and an
-    # administrator window opened as another account would put them in its.
-    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-    $elevated = ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-    $installExit = 1
-    if ($elevated) {
-      Say-Info "Installing WSL 2 ..."
-      & wsl.exe --install --no-distribution
-      $installExit = $LASTEXITCODE
-    } else {
-      Say-Info "Installing WSL 2. Windows asks you to allow it as an administrator; it runs in a window of its own."
-      try {
-        # The window stays open on a failure, so its message can be read.
-        $process = Start-Process -FilePath 'cmd.exe' -Verb RunAs -Wait -PassThru `
-          -ArgumentList '/c', 'wsl.exe --install --no-distribution || (pause & exit /b 1)'
-        $installExit = $process.ExitCode
-      } catch {
-        Say-Info "Windows did not run it as an administrator: $($_.Exception.Message)"
-      }
-    }
-    $wslReady = Test-Wsl
-    if ($wslReady) {
-      Say-Ok "WSL answers"
-    } elseif ($installExit -eq 0) {
-      # Nothing after this can be finished before the restart, so stop here.
-      Write-Host ""
-      Write-Host "WSL 2 is installed, and Windows needs a restart before it works." -ForegroundColor Yellow
-      Write-Host "Restart the PC, then run this again, the same way:"
-      Write-Host "  powershell -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Install"
-      exit 1
-    } else {
-      Say-Missing "WSL 2 could not be installed. In PowerShell opened with 'Run as administrator':  $wslCommand   Then restart the PC and run this again."
-    }
+  $answers = Test-WslAnswers
+  $platform = Get-VmPlatform
+  $service = Test-VmService
+  if ($answers -and $platform -ne 'off' -and $service) {
+    $wslReady = $true
+    Say-Ok "WSL answers, and the Virtual Machine Platform is running"
+  } elseif ($answers -and $platform -eq 'on' -and -not $service) {
+    # Turned on, not yet running: only a restart is missing.
+    if ($Install) { Stop-ForRestart }
+    Say-Missing "Windows' Virtual Machine Platform is turned on but not running yet: restart the PC."
   } else {
-    Say-Missing "WSL 2 is not installed. In PowerShell opened with 'Run as administrator':  $wslCommand   Then restart the PC."
+    if ($answers) { Say-Info "WSL answers, but Windows' Virtual Machine Platform is not on. podman's machine cannot start without it." }
+    if ($Install) {
+      # Only this one command runs as an administrator. The rest of the script
+      # stays as you: winget and podman put things in your own profile, and an
+      # administrator window opened as another account would put them in its.
+      # wsl --install turns the Virtual Machine Platform on as well; dism does
+      # the same by name, for a PC where WSL was already there without it.
+      $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+      $elevated = ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+      $installExit = 1
+      if ($elevated) {
+        Say-Info "Installing WSL 2 and the Virtual Machine Platform ..."
+        & wsl.exe --install --no-distribution
+        $installExit = $LASTEXITCODE
+        & dism.exe /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart | Out-Null
+      } else {
+        Say-Info "Installing WSL 2 and the Virtual Machine Platform. Windows asks you to allow it as an administrator; it runs in a window of its own."
+        try {
+          # The window stays open on a failure, so its message can be read.
+          $process = Start-Process -FilePath 'cmd.exe' -Verb RunAs -Wait -PassThru `
+            -ArgumentList '/c', 'wsl.exe --install --no-distribution || (pause & exit /b 1) & dism.exe /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart >nul & exit /b 0'
+          $installExit = $process.ExitCode
+        } catch {
+          Say-Info "Windows did not run it as an administrator: $($_.Exception.Message)"
+        }
+      }
+      if ((Test-WslAnswers) -and (Get-VmPlatform) -ne 'off' -and (Test-VmService)) {
+        $wslReady = $true
+        Say-Ok "WSL answers, and the Virtual Machine Platform is running"
+      } elseif ($installExit -eq 0 -or (Get-VmPlatform) -eq 'on') {
+        # Nothing after this can be finished before the restart, so stop here.
+        Stop-ForRestart
+      } else {
+        Say-Missing "WSL 2 could not be installed. In PowerShell opened with 'Run as administrator':  $wslCommand   Then restart the PC and run this again."
+      }
+    } else {
+      Say-Missing "WSL 2 with the Virtual Machine Platform is not installed. In PowerShell opened with 'Run as administrator':  $wslCommand   Then restart the PC."
+    }
   }
 }
 
 Write-Host ""
 Write-Host "Tools" -ForegroundColor Cyan
 Update-SessionPath
-$haveWinget = Test-Tool 'winget'
-if ($Install -and -not $haveWinget) {
+$script:haveWinget = Test-Tool 'winget'
+if ($Install -and -not $script:haveWinget) {
   Say-Missing "winget was not found, so nothing can be installed. It comes with 'App Installer' from the Microsoft Store."
 }
 
-foreach ($tool in $tools) {
-  $found = Test-Tool $tool.Command
-  # Windows ships a 'python' that only opens the Store. It is not Python.
-  if ($found -and $tool.Command -eq 'python') {
-    $source = (Get-Command python).Source
-    if ($source -like '*\WindowsApps\*') {
-      & python --version *> $null
-      if ($LASTEXITCODE -ne 0) { $found = $false }
-    }
-  }
-  if (-not $found -and $Install -and $haveWinget) {
-    Say-Info "Installing $($tool.Name) ..."
-    & winget install --id $tool.Id --exact --source winget --accept-package-agreements --accept-source-agreements
-    Update-SessionPath
-    $found = Test-Tool $tool.Command
-    if (-not $found) {
-      Say-Warn "$($tool.Name) was installed but is not on this window's PATH yet. Open a new PowerShell window and run this again."
-      continue
-    }
-  }
-  if ($found) { Say-Ok $tool.Name }
-  else { Say-Missing "$($tool.Name):  winget install --id $($tool.Id) --exact" }
-}
+foreach ($tool in $tools) { [void](Install-Tool $tool) }
 
 # --- Versions ----------------------------------------------------------------
 if (Test-Tool 'terraform') {
@@ -262,10 +329,19 @@ function Ask($question, $default) {
 
 # none: git gets no answer (not there, or this PC's sign-in cannot read it).
 # empty: there, with no branch yet. content: there, with files.
+# What git itself said on a "none" is kept, to show: "not found", a sign-in
+# that was cancelled and a sign-in that cannot see the repo look the same
+# otherwise.
+$gitSaid = ''
 function Get-RemoteState($url) {
-  $refs = & git ls-remote $url 2>$null
-  if ($LASTEXITCODE -ne 0) { return 'none' }
-  if (@($refs | Where-Object { "$_" -match 'refs/heads/' }).Count -gt 0) { return 'content' }
+  $out = @(& git ls-remote $url 2>&1)
+  $code = $LASTEXITCODE
+  $script:gitSaid = ''
+  if ($code -ne 0) {
+    $script:gitSaid = (@($out | ForEach-Object { "$_".Trim() } | Where-Object { $_ }) -join ' ')
+    return 'none'
+  }
+  if (@($out | Where-Object { "$_" -match 'refs/heads/' }).Count -gt 0) { return 'content' }
   return 'empty'
 }
 
@@ -276,15 +352,17 @@ function Wait-ForRepo($full, $note, $mayCarryOn) {
   $state = Get-RemoteState $url
   while ($state -eq 'none') {
     Say-Info "$full does not answer: it is not there yet, or git's sign-in on this PC cannot read it."
-    Say-Info "Create it here, with the owner, the name and Private already filled in:"
+    if ($script:gitSaid) { Say-Info "git said: $($script:gitSaid)" }
+    Say-Info "If it is not there yet, create it here, with the owner, the name and Private already filled in:"
     Say-Info "  $createUrl"
     Say-Info $note
+    Say-Info "If it is there, git is signed in to GitHub as an account that cannot see it: sign in as one that can, then look again."
     if ([Console]::IsInputRedirected) { break }
     $choices = "Enter = open that page;  r = look again"
     if ($mayCarryOn) { $choices += ";  c = it is there, carry on" }
-    $choices += ";  q = stop"
+    $choices += ";  q = stop this script"
     $answer = "$(Read-Host "          $choices")".Trim().ToLower()
-    if ($answer -eq 'q') { break }
+    if ($answer -eq 'q' -or $answer -eq 'quit') { Stop-Now "you chose to stop at $full." }
     if ($answer -eq 'c' -and $mayCarryOn) { return 'assumed' }
     if ($answer -eq '') {
       Start-Process $createUrl
@@ -312,30 +390,45 @@ function Get-PublicRelease {
   return ''
 }
 
+# What a stack file that is already there says, as text: '' when the key is
+# not in it.
+function Get-StackValue($root, $key) {
+  $stack = Join-Path $root "stacks\$Cluster.json"
+  if (-not (Test-Path $stack)) { return '' }
+  $text = [IO.File]::ReadAllText($stack)
+  if ($text -match ('"' + [regex]::Escape($key) + '"\s*:\s*"?([^",\s}]*)"?')) { return $Matches[1] }
+  return ''
+}
+
 # The cluster's stack file is yours: made once from the example, never
 # overwritten.
-function Set-StackFile($root, $cdFull) {
+function Set-StackFile($root, $cdFull, $headlamp) {
   $stack = Join-Path $root "stacks\$Cluster.json"
   $example = Join-Path $root 'stacks\example-k3s.json'
   $utf8 = New-Object System.Text.UTF8Encoding($false)
   if (Test-Path $stack) {
-    $text = [IO.File]::ReadAllText($stack)
-    $have = ''
-    if ($text -match '"cd_repo"\s*:\s*"([^"]*)"') { $have = $Matches[1] }
+    $have = Get-StackValue $root 'cd_repo'
     if ($have -ieq $cdFull) { Say-Ok "stacks/$Cluster.json names your CD repo, $cdFull" }
     else { Say-Warn "stacks/$Cluster.json is already there and its cd_repo is '$have', not $cdFull. It was left as it is: edit that line yourself if it is wrong." }
+    $cloud = Get-StackValue $root 'cloud'
+    if ($cloud -ne 'local') {
+      Say-Missing "stacks/$Cluster.json has `"cloud`": `"$cloud`". A local cluster has no cloud: its stack file says `"cloud`": `"local`", with no AWS, Azure or Google Cloud settings (see stacks/example-k3s.json). Change it, commit and push."
+    }
     return
   }
   if (-not (Test-Path $example)) {
     Say-Missing "stacks/example-k3s.json is not in $root, so the stack file could not be written. Is this a copy of $publicRepo?"
     return
   }
+  $wanted = 'false'
+  if ($headlamp) { $wanted = 'true' }
   $text = [IO.File]::ReadAllText($example)
   $text = [regex]::Replace($text, '("cd_repo"\s*:\s*")[^"]*(")', "`${1}$cdFull`${2}")
   $text = [regex]::Replace($text, '("cluster"\s*:\s*")[^"]*(")', "`${1}$Cluster`${2}")
+  $text = [regex]::Replace($text, '("install_headlamp"\s*:\s*)(true|false)', "`${1}$wanted")
   [IO.File]::WriteAllText($stack, $text, $utf8)
   $script:stackWritten = "stacks/$Cluster.json"
-  Say-Ok "Wrote stacks/$Cluster.json from the example, with your CD repo, $cdFull. It is not committed yet."
+  Say-Ok "Wrote stacks/$Cluster.json from the example: your CD repo $cdFull, `"install_headlamp`": $wanted. It is not committed yet."
 }
 
 function New-Copy {
@@ -367,7 +460,19 @@ function New-Copy {
 
   Say-Info "Your copy      $coreFull  (private), cloned to $dest"
   Say-Info "Your CD repo   $cdFull  (private)"
-  Say-Info "git may ask you to sign in to GitHub in the browser now. This script is not given that sign-in."
+  Write-Host ""
+  Write-Host "          Next, git looks on GitHub for those two repos." -ForegroundColor Yellow
+  Say-Info "If git on this PC is not signed in to GitHub yet, a sign-in window or a browser page opens."
+  Say-Info "  Why:    both repos are private. git needs your sign-in to see them, to clone your"
+  Say-Info "          copy and to push the public repo's files into it."
+  Say-Info "  Whose:  git's own (Git Credential Manager). Windows keeps it. This script is not"
+  Say-Info "          given it and cannot read it."
+  Say-Info "  Reach:  the same as git on any PC: every repo your GitHub account can reach. This"
+  Say-Info "          script runs git on these two repos and on the public $publicRepo only."
+  if (-not [Console]::IsInputRedirected) {
+    $go = "$(Read-Host '          Press Enter to go on, or q to stop this script')".Trim().ToLower()
+    if ($go -eq 'q' -or $go -eq 'quit') { Stop-Now 'you chose to stop before git looked on GitHub.' }
+  }
 
   # A folder from an earlier run is carried on with, when it is that clone.
   $haveClone = $false
@@ -441,30 +546,8 @@ function New-Copy {
     Say-Ok "Your CD repo $cdFull answers"
   }
 
-  Set-StackFile $dest $cdFull
+  $script:cdFull = $cdFull
   return $dest
-}
-
-Write-Host ""
-Write-Host "Your repos" -ForegroundColor Cyan
-if ($standalone) {
-  if (-not $Install) {
-    Say-Missing "This is not run from a clone of your copy of $publicRepo. With -Install this script makes that copy and clones it."
-  } elseif (-not (Test-Tool 'git')) {
-    Say-Missing "git is needed to make your copy. Put the tools above right, then run this again."
-  } else {
-    $repoRoot = New-Copy
-  }
-} else {
-  $origin = ''
-  if (Test-Tool 'git') { $origin = "$(& git -C $repoRoot remote get-url origin 2>$null)" }
-  if (Test-SameRepo $origin $publicRepo) {
-    Say-Missing "This clone's origin is the public repo. Create a private, empty repo of your own (https://github.com/new?name=core-stack&visibility=private), then:  git remote set-url origin https://github.com/<owner>/core-stack.git;  git push -u origin main --follow-tags"
-  } elseif ($origin) {
-    Say-Ok "This clone's origin is $origin"
-  } else {
-    Say-Warn "This clone's origin could not be read."
-  }
 }
 
 # --- podman's machine --------------------------------------------------------
@@ -481,7 +564,7 @@ if (-not (Test-Tool 'podman')) {
       Say-Info "Making podman's machine (rootful) ..."
       & podman machine init --rootful
       if ($LASTEXITCODE -ne 0) {
-        Say-Missing "podman machine init did not finish (see the message above). Put that right and run this again."
+        Say-Missing "podman machine init did not finish (see the message above). If it says HCS_E_SERVICE_NOT_AVAILABLE or 'a required feature is not installed', Windows' Virtual Machine Platform is not running: in PowerShell opened with 'Run as administrator' run  $wslCommand  , restart the PC, and run this again."
       }
     } else {
       Say-Missing "podman has no machine:  podman machine init --rootful"
@@ -518,45 +601,97 @@ if (-not (Test-Tool 'podman')) {
   }
 }
 
-# --- Sign-in -----------------------------------------------------------------
-# GitHub needs none: the setup is given no GitHub sign-in and no token. Only
-# Headlamp's Entra applications need one, to the Azure CLI.
-if (-not $SkipHeadlamp -and (Test-Tool 'az')) {
-  Write-Host ""
-  Write-Host "Sign-in" -ForegroundColor Cyan
-  $tenant = (& az account show --query tenantId --output tsv 2>$null)
-  if ($LASTEXITCODE -eq 0 -and $tenant) {
-    Say-Ok "The Azure CLI is signed in. Headlamp's Entra applications will be made in tenant $tenant"
+# --- Your repos, now -----------------------------------------------------------
+# Everything about the PC is done above: GitHub comes into it only here.
+Write-Host ""
+Write-Host "Your repos" -ForegroundColor Cyan
+if ($standalone) {
+  if (-not $Install) {
+    Say-Missing "This is not run from a clone of your copy of $publicRepo. With -Install this script makes that copy and clones it."
+  } elseif ($problems.Count -gt 0) {
+    # The PC first: nothing is asked of GitHub until everything above is right.
+    Say-Info "Your repos are made once the PC is ready. Put right what is marked [MISSING] above and run this again."
+  } elseif (-not (Test-Tool 'git')) {
+    Say-Missing "git is needed to make your copy. Put the tools above right, then run this again."
   } else {
-    Say-Missing "The Azure CLI is not signed in:  az login --allow-no-subscriptions"
+    $repoRoot = New-Copy
+  }
+} else {
+  $origin = ''
+  if (Test-Tool 'git') { $origin = "$(& git -C $repoRoot remote get-url origin 2>$null)" }
+  if (Test-SameRepo $origin $publicRepo) {
+    Say-Missing "This clone's origin is the public repo. Create a private, empty repo of your own (https://github.com/new?name=core-stack&visibility=private), then:  git remote set-url origin https://github.com/<your-org>/core-stack.git;  git push -u origin main --follow-tags"
+  } elseif ($origin) {
+    Say-Ok "This clone's origin is $origin"
+  } else {
+    Say-Warn "This clone's origin could not be read."
   }
 }
 
-# --- The identity bootstrap ---------------------------------------------------
-# setup.sh runs its create-headlamp-app.sh for Headlamp's sign-in, and looks
-# for the checkout next to this repo.
-if (-not $SkipHeadlamp -and -not $repoRoot) {
+# --- Headlamp ----------------------------------------------------------------
+# Headlamp signs people in with two applications in an Entra tenant, which the
+# setup makes with the Azure CLI. That needs a tenant you administer (no Azure
+# subscription). Without one, Headlamp is left out of the cluster. A stack
+# file that is already there has the answer; otherwise it is asked, and
+# written into the new stack file.
+Write-Host ""
+Write-Host "Headlamp" -ForegroundColor Cyan
+$headlamp = $false
+$fromStack = ''
+if ($repoRoot) { $fromStack = Get-StackValue $repoRoot 'install_headlamp' }
+$stackThere = [bool]($repoRoot -and (Test-Path (Join-Path $repoRoot "stacks\$Cluster.json")))
+if ($stackThere) {
+  # Not in the file means the default, which is to install it.
+  $headlamp = ($fromStack -ne 'false')
+  if ($headlamp) { Say-Info "stacks/$Cluster.json installs Headlamp." }
+  else { Say-Ok "stacks/$Cluster.json leaves Headlamp out (`"install_headlamp`": false): nothing is needed from Azure" }
+  if ($SkipHeadlamp -and $headlamp) { Say-Warn "-SkipHeadlamp was given, and stacks/$Cluster.json installs Headlamp. The stack file decides: set `"install_headlamp`": false in it to go without." }
+  if ($WithHeadlamp -and -not $headlamp) { Say-Warn "-WithHeadlamp was given, and stacks/$Cluster.json has `"install_headlamp`": false. The stack file decides: set it to true to install Headlamp." }
+} elseif ($WithHeadlamp) {
+  $headlamp = $true
+} elseif ($SkipHeadlamp) {
+  $headlamp = $false
+} elseif ($Install -and $script:cdFull) {
+  Say-Info "Headlamp is the cluster's web console. Its sign-in is two applications in a Microsoft Entra"
+  Say-Info "tenant, which the setup makes. That needs a tenant where you are an administrator (Global"
+  Say-Info "Administrator or Privileged Role Administrator). No Azure subscription is needed. Without"
+  Say-Info "such a tenant, say no: the cluster is installed without Headlamp, and everything else works."
+  $answer = Ask 'Do you have an Entra tenant you administer? (y/n)' 'n'
+  $headlamp = ("$answer".ToLower() -in 'y', 'yes')
+} else {
+  # Nothing decided yet, and no stack file to write the answer into.
+  Say-Info "Headlamp needs an Entra tenant you administer, and the Azure CLI. This script asks about it when it writes your stack file (run on its own, with -Install); otherwise the stack file's `"install_headlamp`" says."
+}
+if ($headlamp) {
+  if (Install-Tool $azureCli) {
+    $tenant = (& az account show --query tenantId --output tsv 2>$null)
+    if ($LASTEXITCODE -eq 0 -and $tenant) {
+      Say-Ok "The Azure CLI is signed in. Headlamp's Entra applications will be made in tenant $tenant"
+    } else {
+      Say-Missing "The Azure CLI is not signed in:  az login --allow-no-subscriptions"
+      Say-Info "Why: the setup makes Headlamp's two applications in your Entra tenant with it."
+      Say-Info "Whose: the Azure CLI's own sign-in, kept by it on this PC. This script is not given it."
+      Say-Info "Reach: whatever your account can do in that tenant. The setup makes the two applications and nothing else."
+    }
+  }
+} elseif (-not $stackThere -and ($SkipHeadlamp -or ($Install -and $script:cdFull))) {
+  Say-Ok "Headlamp is left out: nothing is needed from Azure"
+}
+
+# --- The stack file -----------------------------------------------------------
+if ($repoRoot -and $script:cdFull) {
   Write-Host ""
-  Write-Host "Identity bootstrap" -ForegroundColor Cyan
-  Say-Info "It is cloned next to your copy, once your copy is cloned."
-} elseif (-not $SkipHeadlamp) {
+  Write-Host "Stack file" -ForegroundColor Cyan
+  Set-StackFile $repoRoot $script:cdFull $headlamp
+} elseif ($repoRoot -and -not $standalone) {
   Write-Host ""
-  Write-Host "Identity bootstrap" -ForegroundColor Cyan
-  $parent = Split-Path $repoRoot -Parent
-  $identityDir = Join-Path $parent 'gitopsmanager-identity-bootstrap'
-  $identityUrl = 'https://github.com/gitopsmanager/gitopsmanager-identity-bootstrap.git'
-  $identityScript = Join-Path $identityDir 'entra\headlamp-oidc\create-headlamp-app.sh'
-  if (Test-Path $identityScript) {
-    Say-Ok "The identity bootstrap is checked out at $identityDir"
-  } elseif (Test-Path $identityDir) {
-    Say-Missing "$identityDir is there but has no entra\headlamp-oidc\create-headlamp-app.sh. Update that checkout (git pull), or name the script to the setup with --identity-bootstrap."
-  } elseif ($Install -and (Test-Tool 'git')) {
-    Say-Info "Cloning the identity bootstrap to $identityDir ..."
-    & git clone --quiet $identityUrl $identityDir
-    if ($LASTEXITCODE -eq 0 -and (Test-Path $identityScript)) { Say-Ok "The identity bootstrap is checked out at $identityDir" }
-    else { Say-Missing "The identity bootstrap could not be cloned:  git clone $identityUrl `"$identityDir`"" }
+  Write-Host "Stack file" -ForegroundColor Cyan
+  if ($stackThere) {
+    $cloud = Get-StackValue $repoRoot 'cloud'
+    if ($cloud -eq 'local') { Say-Ok "stacks/$Cluster.json is there, for a local cluster. Its CD repo: $(Get-StackValue $repoRoot 'cd_repo')" }
+    else { Say-Missing "stacks/$Cluster.json has `"cloud`": `"$cloud`". A local cluster has no cloud: its stack file says `"cloud`": `"local`", with no AWS, Azure or Google Cloud settings (see stacks/example-k3s.json). Change it, commit and push." }
   } else {
-    Say-Missing "The identity bootstrap is not checked out:  git clone $identityUrl `"$identityDir`""
+    Say-Missing "There is no stacks/$Cluster.json. Copy stacks/example-k3s.json to it, set cd_repo to your CD repo (and `"install_headlamp`": false if you have no Entra tenant you administer), commit and push."
   }
 }
 
@@ -597,8 +732,10 @@ if ($problems.Count -eq 0) {
 }
 Write-Host "$($problems.Count) thing(s) to put right:" -ForegroundColor Red
 foreach ($p in $problems) { Write-Host "  - $p" }
+Write-Host ""
 if (-not $Install) {
-  Write-Host ""
   Write-Host "Run each command above, or let this script do it:  powershell -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Install"
+} else {
+  Write-Host "Put them right, then run this again:  $rerunLine"
 }
 exit 1

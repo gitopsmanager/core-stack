@@ -86,10 +86,8 @@ def merge(a, b):
 
 def effective_values(values_dir, cloud, environment, cluster):
     # The order the render applies them (layout.py): ours, then the client's.
+    # values-local.yaml on a local test cluster, whose cloud is "local".
     names = ["values.yaml", "values-subscription.yaml", f"values-{cloud}.yaml"]
-    # A local test cluster: the same extra layer layout.py stages.
-    if os.environ.get("GOM_LOCAL_CLUSTER") == "true":
-        names.append("values-local.yaml")
     names += [f"values.{environment}.yaml", f"values.{cluster}.yaml"]
     files = [os.path.join(values_dir, n) for n in names]
     values = {}

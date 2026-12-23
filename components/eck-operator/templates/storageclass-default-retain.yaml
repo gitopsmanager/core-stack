@@ -8,7 +8,7 @@ immutable, and each one is byte-identical to kmtemplate's
 operator/overlays/default-retain-<cloud>.yaml. Change nothing here without
 reading that file and kubeapi.create_retain_storage_class.
 */}}
-{{- if .Values.global.gom.local }}
+{{- if eq .Values.global.gom.cloud "local" }}
 # A local test cluster (examples/k3s): k3s's own local-path provisioner, a
 # folder on the node. It cannot grow a volume and does not enforce its size.
 apiVersion: storage.k8s.io/v1

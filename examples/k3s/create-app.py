@@ -24,9 +24,8 @@ This script makes one and puts it where the stack expects to find it:
      "global-cd-repo-secret" in the k3s cluster (App id, installation id,
      private key, CD repo URL). Argo CD reads the CD repo with it, and the
      workflows, which run on the cluster's own runner, read it there to write
-     the CD repo. Nothing is stored on GitHub.
-     It then prints the line to put in the cluster's stack file: the App's
-     client ID.
+     the CD repo. Nothing is stored on GitHub, and nothing goes in the
+     cluster's stack file.
 
 It needs no GitHub sign-in and no token: you create and install the App
 yourself in the browser, and from then on it talks to GitHub as that App.
@@ -52,7 +51,7 @@ Limits
 
 Examples
   python create-app.py --cd-repo yourname/your-cd
-  python create-app.py --cd-repo client/client-cd --org client
+  python create-app.py --cd-repo <your-org>/continuous-deployment --org <your-org>
 """
 
 from __future__ import annotations
@@ -87,8 +86,8 @@ POLL_SECONDS = 5
 
 EXAMPLES = """examples:
   python create-app.py --cd-repo yourname/your-cd
-  python create-app.py --cd-repo client/client-cd --org client
-  python create-app.py --cd-repo client/client-cd --org client --replace
+  python create-app.py --cd-repo <your-org>/continuous-deployment --org <your-org>
+  python create-app.py --cd-repo <your-org>/continuous-deployment --org <your-org> --replace
 
 Only for a local k3s test cluster. Needs kubectl and openssl.
 Corporate networks that inspect HTTPS traffic are not supported.
@@ -812,10 +811,8 @@ def main(argv=None) -> int:
     say("Stored in:")
     say(f"  - Kubernetes Secret {SECRET_NAME} in namespace {args.namespace} "
         "(App id, installation id, private key, CD repo URL)")
-    say("Nothing is stored on GitHub: the workflows read the App from the "
-        "cluster.")
-    say("Put this line in the cluster's stack file:")
-    say(f'  "cd_app_client_id": "{app["client_id"]}",')
+    say("Nothing is stored on GitHub, and nothing goes in the stack file: "
+        "the workflows read the App from the cluster.")
     return 0
 
 

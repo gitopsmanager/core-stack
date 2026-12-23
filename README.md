@@ -1,144 +1,188 @@
 <!-- Copyright (c) 2026 GitOps Manager, S.L. SPDX-License-Identifier: Apache-2.0 -->
 # core-stack
 
-Reusable GitHub workflows that install the GitOps Manager core stack on EKS,
-AKS and GKE clusters through Argo CD. This is the public, create-only reference
-part. Auto sync of tested updates and upgrades three times a year, day-2
-operations, cluster monitoring and the GUI come with a GitOps Manager
-subscription, which uses the same workflows.
-
 Open source under the [Apache License 2.0](LICENSE). Copyright GitOps
 Manager, S.L.
 
+**A consistent, production-ready, multi-cloud and/or on-prem Kubernetes platform,
+built in under a day.**
+
+## What is the core stack
+
+The core stack is what a cluster needs before your applications can run on
+it: global CI/CD across clouds (Argo CD), ingress and DNS (Traefik,
+external-dns), monitoring of CPU, memory and logs (Elasticsearch and Kibana
+with ECK), secrets from your cloud's store (External Secrets), batch jobs
+(Argo Workflows) and a web UI (Headlamp). The same stack runs on EKS, AKS,
+GKE and k3s.
+
+**Open source: create.** This repo installs the stack with reusable GitHub
+workflows, through Argo CD, from a Git repo you own. Free, Apache 2.0.
+
+**SaaS: day 2, and much more.** A GitOps Manager subscription runs the same
+workflows and takes on what comes after the install, without an expensive
+additional hire: tested upgrades three times a year, cluster and Kubernetes
+upgrades, node pools, namespaces and secrets, self-hosted build runners with
+Docker BuildKit / Docker Bake, monitoring, and a GUI for all of it.
+
+| | EKS | AKS | GKE | k3s | On-prem |
+|---|:---:|:---:|:---:|:---:|:---:|
+| **Free:** install the core stack through Argo CD (this repo) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Subscription:** auto sync of tested updates and upgrades three times a year, day-2 operations, cluster monitoring and the GUI | ✅ | ✅ | ✅ | | |
+| **Status** | alpha | alpha | alpha | beta | not tested yet |
+
+On-prem is a cluster running in your own private data center, air-gapped or
+not, with a runner beside it: the same `local` mode the k3s example uses. An
+air-gapped data center also needs GitHub Enterprise Server running locally
+and the images downloaded beforehand: that is possible with changes, and not
+yet tested.
+
 ## What's free, and what a subscription adds
 
-| What | Licence |
-|---|---|
-| **core-stack** (this repo, a public snapshot): the components and their workflows, `core-stack.yml`, `install-component.yml`, the actions | Apache 2.0 |
-| **The bootstrap repos** ([`eksmanager-bootstrap`](https://github.com/gitopsmanager/eksmanager-bootstrap), [`aksmanager-bootstrap`](https://github.com/gitopsmanager/aksmanager-bootstrap), [`gkemanager-bootstrap`](https://github.com/gitopsmanager/gkemanager-bootstrap)): setup and workflows to create clusters, pod / workload identities, the VPC / VNet with NAT, DNS zones (Route 53 / Azure DNS), Let's Encrypt certificates, and the secrets store (Secrets Manager / Key Vault). Use it as it is, modify it, or bring your own IaC. **Coming:** the full public reference architecture, so the whole stack can be stood up without the SaaS, and the rest of Google Cloud's bootstrap (the GKE create is in `gkemanager-bootstrap`). | Apache 2.0 |
-| **[runner-images](https://github.com/gitopsmanager/runner-images)** | Apache 2.0 |
-| **The CI/CD GitHub actions** (e.g. [`multicloud-build-action`](https://github.com/gitopsmanager/multicloud-build-action)) | MIT |
-| **The subscription's workflows**, synced into your private repos: **auto sync** of tested updates and upgrades three times a year (February, June, October), day-2 operations, and the cluster monitor's workflows and modules | PolyForm Internal Use 1.0.0: you keep using what you received after a subscription ends, but may not redistribute it. New releases stop then: you update the pinned release and test it yourself ([docs/upgrading.md](docs/upgrading.md)) |
-| **The cluster-monitor image** | Its own licence: use only during the subscription |
+### Free
+
+| What | What it does | Licence |
+|---|---|---|
+| **core-stack** (this repo, a public snapshot) | What is installed on every cluster, through Argo CD: Argo CD itself for CI/CD deployment across AWS, Azure and Google Cloud; Argo Workflows for batch jobs; logs, CPU and memory metrics with ECK (Elasticsearch and Kibana); ingress with Traefik and external-dns; Headlamp, the Kubernetes web UI. Here as the components and their workflows, `core-stack.yml`, `install-component.yml` and the actions. | Apache 2.0 |
+| **The bootstrap repos** ([`eksmanager-bootstrap`](https://github.com/gitopsmanager/eksmanager-bootstrap), [`aksmanager-bootstrap`](https://github.com/gitopsmanager/aksmanager-bootstrap), [`gkemanager-bootstrap`](https://github.com/gitopsmanager/gkemanager-bootstrap)) | Setup and workflows to create clusters, pod / workload identities, the VPC / VNet with NAT, DNS zones (Route 53 / Azure DNS), Let's Encrypt certificates, and the secrets store (Secrets Manager / Key Vault). Use it as it is, modify it, or bring your own IaC. **Coming:** the full public reference architecture, so the whole stack can be stood up without the SaaS, and the rest of Google Cloud's bootstrap (the GKE create is in `gkemanager-bootstrap`). | Apache 2.0 |
+| **[runner-images](https://github.com/gitopsmanager/runner-images)** | The images the self-hosted runners use for the workflows. | Apache 2.0 |
+| **The CI/CD GitHub actions** (e.g. [`multicloud-build-action`](https://github.com/gitopsmanager/multicloud-build-action)) | The build and deploy actions an application's own workflow calls. | MIT |
+
+### SaaS: with a subscription
+
+| What | What it does | Licence |
+|---|---|---|
+| **The GUI** | Create clusters easily. Upgrade Kubernetes versions and the core stack, with CRDs backed up and restored. Manage namespaces, secrets, node pools, and the self-hosted runners that build and deploy with Docker BuildKit / Docker Bake. Orchestrate and monitor the workflows. | SaaS: use during the subscription. On AWS, subscribe on the [AWS Marketplace](https://aws.amazon.com/marketplace/pp/prodview-ne3pafhkcikaq): the listing is public, and you sign in to your AWS account to buy. For Azure and Google Cloud, see [gitopsmanager.io](https://gitopsmanager.io) |
+| **The subscription's workflows** | Synced into your private repos: **auto sync** of tested updates and upgrades three times a year (February, June, October), day-2 operations, and the cluster monitor's workflows and modules. | PolyForm Internal Use 1.0.0: you keep using what you received after a subscription ends, but may not redistribute it. New releases stop then: you update the pinned release and test it yourself ([docs/upgrading.md](docs/upgrading.md)) |
+| **The cluster-monitor image** | The image the cluster monitor runs. | Its own licence: use only during the subscription |
+
+**Pinned releases, three times a year.** Every chart, image and action in
+the stack is pinned to an exact version. Keeping those pins current is the
+subscription's service: in February, June and October GitOps Manager
+publishes a release with the new pins, tested together, with release notes
+and the breaking changes called out, and syncs it into your repos. Without a
+subscription you move the pins and test them yourself
+([docs/upgrading.md](docs/upgrading.md)).
 
 Copyright GitOps Manager, S.L. Apache 2.0 rather than MIT for the open-source
 stack, mainly for its explicit patent grant, and because it requires changes
 to be marked. Every file carries its licence as an SPDX header, and only
 Apache-2.0 files are published to the public repos.
 
-> **Alpha.** These workflows are new. They are built from the GitOps Manager
-> agent, which installs and upgrades the same stack on AWS and Azure today.
-> k3s has been run end to end; the cloud paths have not yet. What has been
-> tested locally is listed under [Tested](#tested).
+> **Beta on k3s, alpha on the clouds.** These workflows are new. They are
+> built from the GitOps Manager agent, which installs and upgrades the same
+> stack on AWS and Azure today. k3s is tested and working end to end, the
+> example app's build and deploy included; the cloud paths have not been run
+> end to end yet. What has been tested locally is listed under
+> [Tested](#tested).
 
 ## Installing a cluster
 
-Pick where the cluster runs. Everything that makes a cloud cluster is in that
-cloud's bootstrap repo. k3s has no bootstrap repo: its setup is here, in
-[`examples/k3s`](examples/k3s).
+Three things, in this order: your two repos, the cluster, then the stack.
 
-### k3s, on your own PC
+### Your two repos
 
-No cloud account, and you stay in your copy of this repo. Each step links to
-its full instructions in [examples/k3s/README.md](examples/k3s/README.md).
-The commands use `client/core-stack` and `client/continuous-deployment` for
-your two repos: edit as needed.
+Every install, on any cloud or on k3s, uses two private repos of your own, in
+the same GitHub account or organization. The commands use
+`<your-org>/core-stack` and `<your-org>/continuous-deployment`: put your
+GitHub organization, or your own user name, in place of `<your-org>`.
 
-The setup is given no GitHub sign-in and no token. You approve two things
-yourself in the browser: a GitHub App that can write to your CD repo and
-nothing else, and a runner on your copy of this repo.
+**For k3s, skip this:** the script in [k3s, on your own PC](#k3s-on-your-own-pc)
+makes both for you.
 
-**On Windows, one script does steps 1 to 4.** A new PC needs nothing first.
-In PowerShell, in the folder your clones live in:
-
-```powershell
-irm https://raw.githubusercontent.com/gitopsmanager/core-stack/main/examples/k3s/prereqs.ps1 -OutFile prereqs.ps1
-powershell -ExecutionPolicy Bypass -File .\prereqs.ps1 -Install
-```
-
-The first line saves the script, so you can read it before you run it. It
-installs WSL 2 when that is missing and stops: restart the PC and run the
-second line again. It then installs Git and the other tools, asks for your
-GitHub organization and the names of your two repos, opens GitHub's page to
-create each one that is not there yet (you press **Create**), clones your
-copy and writes the stack file. It is given no GitHub sign-in: git asks you
-for its own, in the browser. `-ExecutionPolicy Bypass` lets this one run
-start a script that is not signed, and changes no setting on the PC. When it
-ends with nothing to put right, commit the stack file as it says and go on
-from step 5. See [examples/k3s/README.md](examples/k3s/README.md#windows-one-script).
-
-**On macOS and Linux**, steps 1 to 4 by hand:
-
-1. **[Make a private copy of this repo and clone it](examples/k3s/README.md#your-two-repos).**
-   The workflows run in your copy, and a runner on your PC is registered on
-   it, so keep it private. On GitHub, create a new private, empty repo
-   ([this link](https://github.com/new?name=core-stack&visibility=private)
+1. **A private copy of this repo.** The workflows run in your copy, and your
+   cluster's stack file lives in it. On GitHub, create a new private, empty
+   repo ([this link](https://github.com/new?name=core-stack&visibility=private)
    fills in the name and Private; choose your organization under **Owner**),
    then:
 
    ```bash
    git clone https://github.com/gitopsmanager/core-stack.git
    cd core-stack
-   git remote set-url origin https://github.com/client/core-stack.git
+   git remote set-url origin https://github.com/<your-org>/core-stack.git
    git push -u origin main --follow-tags
    ```
 
-2. **[Create your CD repo](examples/k3s/README.md#your-two-repos).** On
-   GitHub, a new private repo in the same account or organization
+2. **A CD repo.** The stack's rendered files are committed there, and Argo CD
+   reads them from it. On GitHub, a new private repo
    ([this link](https://github.com/new?name=continuous-deployment&visibility=private)),
-   with **Add a README file** ticked. The stack's rendered files are
-   committed there.
+   with **Add a README file** ticked.
 
-3. **[Get the PC ready](examples/k3s/README.md#what-you-need).** The script
-   installs the tools and podman. You must accept mkcert, which makes a
-   certificate authority on your PC and adds it to the PC's trusted list.
+### Pick where the cluster runs
 
-   macOS:
+| Where | Build the cluster with |
+|---|---|
+| k3s, on your own PC | [The steps below](#k3s-on-your-own-pc). No cloud account |
+| AWS (EKS) | [eksmanager-bootstrap](https://github.com/gitopsmanager/eksmanager-bootstrap#readme) |
+| Azure (AKS) | [aksmanager-bootstrap](https://github.com/gitopsmanager/aksmanager-bootstrap#readme) |
+| Google Cloud (GKE) | [gkemanager-bootstrap](https://github.com/gitopsmanager/gkemanager-bootstrap#readme) |
 
-   ```bash
-   bash examples/k3s/prereqs-macos.sh --install
-   ```
+Everything that makes a cloud cluster is in that cloud's bootstrap repo. k3s
+has no bootstrap repo: its setup is here, in [`examples/k3s`](examples/k3s).
 
-   Linux with apt:
+### k3s, on your own PC
 
-   ```bash
-   bash examples/k3s/prereqs-linux.sh --install
-   ```
+No cloud account, and no GitHub sign-in or token is given to the setup. You
+approve two things yourself in the browser: a GitHub App that can write to
+your CD repo and nothing else, and a runner on your copy of this repo. The
+full instructions are in [examples/k3s/README.md](examples/k3s/README.md).
 
-   Everything from here on runs in Bash (Git Bash on Windows), from the top
-   folder of your copy of this repo.
+#### Get ready: one script
 
-4. **[Write the stack file](examples/k3s/README.md#1-the-stack-file).** Copy
-   the example:
+One script gets the PC ready, makes your two repos and writes the stack
+file. A new PC needs nothing first. Run it in the folder your clones live in.
 
-   ```bash
-   cp stacks/example-k3s.json stacks/k3s-local.json
-   ```
+**Windows**, in PowerShell:
 
-   Edit `stacks/k3s-local.json` and set your CD repo:
+```powershell
+irm https://raw.githubusercontent.com/gitopsmanager/core-stack/main/examples/k3s/prereqs.ps1 -OutFile prereqs.ps1
+powershell -ExecutionPolicy Bypass -File .\prereqs.ps1 -Install
+```
 
-   ```json
-   "cd_repo": "client/continuous-deployment",
-   ```
+**macOS**, in Terminal ([Homebrew](https://brew.sh) must be installed first):
 
-   Commit and push:
+```bash
+curl -fsSLO https://raw.githubusercontent.com/gitopsmanager/core-stack/main/examples/k3s/prereqs-macos.sh
+bash prereqs-macos.sh --install
+```
 
-   ```bash
-   git add stacks/k3s-local.json
-   git commit -m "k3s-local stack file"
-   git push
-   ```
+**Linux with apt** (Ubuntu, Debian):
 
-5. **[Fill the image cache](examples/k3s/README.md#2-fill-the-image-cache).**
+```bash
+curl -fsSLO https://raw.githubusercontent.com/gitopsmanager/core-stack/main/examples/k3s/prereqs-linux.sh
+sudo bash prereqs-linux.sh --install
+```
+
+The first line saves the script, so you can read it before you run it. It
+installs the tools and podman, then asks for your GitHub organization and
+the names of your two repos, opens GitHub's page to create each one that is
+not there yet (you press **Create**), clones your copy, asks whether you
+have a Microsoft Entra tenant for Headlamp's sign-in, and writes the stack
+file. It is given no GitHub sign-in: git asks you for its own, and the script
+says why first. On Windows it installs WSL 2 first when that is missing, and
+stops for a restart: run the second line again afterwards. What it does, step
+by step, is in [examples/k3s/README.md](examples/k3s/README.md#one-script).
+
+When it ends with **Everything the setup needs is here**, it prints four
+commands: one `cd` into your copy and three git commands that commit the
+stack file. Run them in Bash (Git Bash on Windows), and stay in that folder
+for the install.
+
+#### Install
+
+In Bash (Git Bash on Windows), from the top folder of your copy.
+
+1. **[Fill the image cache](examples/k3s/README.md#2-fill-the-image-cache).**
    Several GB; let it finish before the next step.
 
    ```bash
    bash examples/k3s/image-cache.sh fill --release 2026Q3
    ```
 
-6. **[Run the setup](examples/k3s/README.md#3-run-the-setup).** It works out
+2. **[Run the setup](examples/k3s/README.md#3-run-the-setup).** It works out
    your two repos from the clone and the stack file and shows them, starts
-   k3s in one podman container, installs Argo CD and starts a runner.
+   k3s in one podman container, installs Argo CD and starts a runner. On
+   Linux, with `sudo`.
 
    ```bash
    bash examples/k3s/setup.sh
@@ -154,28 +198,10 @@ from step 5. See [examples/k3s/README.md](examples/k3s/README.md#windows-one-scr
      Copy the code after `--token` and paste it into the setup. The code can
      only register a runner on that repo, and only for an hour.
 
-7. **[Add the App's line](examples/k3s/README.md#4-the-apps-line).** The
-   stack file has to say which App writes your CD repo, so the setup prints
-   one line for it. Put it in `stacks/k3s-local.json`, with your own client
-   ID.
+   Nothing is copied to GitHub afterwards: the App and its private key stay
+   in the cluster on your PC, where the workflows read them.
 
-   The line is not secret: it is the App's public ID. The App's private key
-   is not on GitHub at all: it stays in the cluster on your PC, where the
-   workflows read it.
-
-   ```json
-   "cd_app_client_id": "Iv23liXXXXXXXXXXXXXX",
-   ```
-
-   Commit and push:
-
-   ```bash
-   git add stacks/k3s-local.json
-   git commit -m "k3s-local: the App's client ID"
-   git push
-   ```
-
-8. **[Install the stack](examples/k3s/README.md#5-install-the-stack).** It
+3. **[Install the stack](examples/k3s/README.md#4-install-the-stack).** It
    installs every component, then the example app.
 
    On GitHub, in your copy of this repo: **Actions** -> **install-core-stack**
@@ -185,8 +211,9 @@ from step 5. See [examples/k3s/README.md](examples/k3s/README.md#windows-one-scr
    k3s-local
    ```
 
-9. **[Open it](examples/k3s/README.md#6-open-it).** The run's summary lists
-   the addresses. The example app:
+4. **[Open it](examples/k3s/README.md#5-open-it).** The run's summary starts
+   with the addresses, then one line per component with a link to its log.
+   The example app:
 
    ```
    https://k3s-local-python-hello-python-hello.k3s.localhost
@@ -194,24 +221,26 @@ from step 5. See [examples/k3s/README.md](examples/k3s/README.md#windows-one-scr
 
 Behind a corporate firewall podman may not be able to pull images. See
 [Behind a corporate firewall](examples/k3s/README.md#behind-a-corporate-firewall).
+To make the repos and the stack file by hand instead of with the script, see
+[Your two repos](examples/k3s/README.md#your-two-repos) and
+[The stack file](examples/k3s/README.md#1-the-stack-file).
 
 ### AWS, Azure and Google Cloud
 
-The stack installs on a cluster that exists. Build the cluster with its
-cloud's bootstrap repo first, following that repo's README:
-
-| Cloud | Build the cluster with |
-|---|---|
-| AWS (EKS) | [eksmanager-bootstrap](https://github.com/gitopsmanager/eksmanager-bootstrap#readme) |
-| Azure (AKS) | [aksmanager-bootstrap](https://github.com/gitopsmanager/aksmanager-bootstrap#readme) |
-| Google Cloud (GKE) | [gkemanager-bootstrap](https://github.com/gitopsmanager/gkemanager-bootstrap#readme) |
+The stack installs on a cluster that exists. With [your two repos](#your-two-repos)
+made, build the cluster with its cloud's bootstrap repo from the table above,
+following that repo's README.
 
 Then come back here: put the cluster's settings in `stacks/<cluster>.json`
-(see [`stacks/README.md`](stacks/README.md) and the examples) and run
-**install-core-stack** with the cluster's name.
+in your copy (see [`stacks/README.md`](stacks/README.md) and the examples)
+and run **install-core-stack** with the cluster's name.
 
 The install needs a runner that can reach the cluster. How the open-source
 path gets one on the clouds is still being decided.
+
+On a cloud cluster, signing in to Headlamp gives no access until you bind
+your Entra users or groups to a Kubernetes role. On k3s every signed-in user
+is a cluster admin, for a test cluster only.
 
 ### What the install does
 
@@ -263,7 +292,7 @@ It installs on a new cluster only; it never upgrades one.
 | argo-workflows | argo | 2.0.6 | v4.1.3 |
 | redisinsight | redis | own templates | 3.8 |
 | arc-controller | arc-system | 0.14.2 (OCI) | 0.14.2 |
-| arc-runner-sets (the deploy set; the build set is the subscription's) | arc-&lt;org&gt; | 0.14.2 (OCI), two aliases | runner 2.337.0 |
+| arc-runner-sets (the deploy set; the build set is the subscription's) | arc-&lt;org&gt; | 0.14.2 (OCI), two aliases | runner `latest` (not pinned) |
 | aks-node-termination-handler | kube-system | 1.2.0 | v1.0.23 |
 | eck-operator (+ `default-retain` StorageClass) | elastic-system | 3.5.0 | 3.5.0 |
 | eck-stack | eck | own templates | 9.5.4 |
@@ -277,64 +306,6 @@ release), installed only when `install_node_pool_operator` is on. See
 
 Each component's `values.yaml` explains its choices, and what differs from
 the agent's install, in its comments.
-
-## Open questions (from building the components)
-
-These need a decision before the first real install.
-
-1. **Webhook certificates (decided 29 Oct 2026: no cert-manager; 3 Nov 2026:
-   cert-manager on AKS only, for Azure Service Operator, whose webhooks
-   require it. Everything below still holds for the other components.)**
-   - **External Secrets and ECK:** the webhooks are on. Each chart renders an
-     *empty* Secret that its operator fills on the cluster, which the render
-     now allows, and each operator writes the CA into its webhook
-     configuration. The Applications ignore those fields (`ignore_differences`
-     in `external-secrets.yml` and `eck-operator.yml`). Untested on a cluster.
-   - **AWS Load Balancer Controller:** the serving certificate is made per
-     cluster by Terraform in `/EKSManager/<cluster>-aws-lbc-webhook-tls` and
-     read by an ExternalSecret; the CA comes in as `webhook_ca_bundle`. The
-     chart's own Secret is dropped from the render (`render-drop.yaml`).
-2. **Identity on AWS.** The default is EKS Pod Identity, matching the
-   associations `awsapi.py` and Terraform create at cluster build. IRSA is
-   available per component (`aws_identity: irsa` plus a role ARN). The
-   workflows don't create associations. External Secrets' store then assumes
-   `secrets_role_arn` in the shared services account: **for now
-   `EKSManagerAgentRole`, which must change** to a dedicated reader
-   ([docs/aws-roles-and-scp.md](docs/aws-roles-and-scp.md)).
-3. **Taking over an agent-installed cluster.** These Deployments or
-   StatefulSets have selectors the upstream charts can't match, so they must
-   be deleted before the first sync, with a short outage each:
-   - external-dns
-   - Argo CD: 6 workloads
-   - Argo Workflows: `argo-server`, `workflow-controller`
-   - Headlamp
-
-   Traefik, kube-state-metrics, RedisInsight, the ARC controller and the ECK
-   operator match. Argo CD only prunes what it tracks, so the agent's leftover
-   objects stay until they're removed by hand.
-4. **Headlamp sign-in:** `headlamp.yml` adds the cluster's Entra redirect
-   URI after installing, as the agent did. It has not run yet. Entra group permissions
-   in the cluster are the client's to set up. Its namespace is `headlamp`,
-   because the existing redirect URIs depend on it.
-5. **The Elastic stack:**
-   - The 7-day ILM policies the agent set through the Elasticsearch API
-     are now applied by a PostSync Job on every sync (`ilm.*` values); it
-     has not run on a cluster yet.
-   - Beats use `Replace=true` to drop the agent's `configRef`.
-   - On takeover, copy the live counts, resources and volume sizes into
-     values **before** the first sync, or Elasticsearch scales or restarts.
-   - A node upgrade's operator scale-to-zero shows as OutOfSync in Argo CD
-     until the next sync. There is no self-heal, so it is not undone.
-6. **Argo CD users** live in the GUI's database. Nothing writes them into
-   `values/argo-cd/common.yaml` yet.
-7. **Legacy public Azure zones** store a pre-built manifest, not PEM
-   properties, so the zone-cert ExternalSecrets can't read them.
-8. **ARC:**
-   - The runner image is pinned (2.337.0) and needs a bump every release.
-   - The resource defaults are kmcore's, which differ from the GUI's.
-   - The `env-map` ConfigMap isn't managed.
-   - Deleting the controller's Application with cascade would delete the
-     CRDs and every runner set.
 
 ## How an install works
 
@@ -357,6 +328,11 @@ version is stored, going back can break the objects that use it. crd-apply
 refuses a CRD that drops a version objects are still stored in. A first
 install has no previous folder, so a failed first install is left as it is
 and reported.
+
+**ECK is never rolled back.** Elasticsearch cannot go back a version, and an
+operator change has already moved the CRDs. When the sync or the health
+check of `eck-operator` or `eck-stack` fails, what was committed stays, the
+run fails, and the problem is fixed forward.
 
 ## Layout
 
@@ -447,7 +423,7 @@ for what's in each, how versions are bumped, and how to pull them.
 ### Traefik (`components/traefik`)
 
 Upstream chart `traefik` **41.6.0** (Traefik v3.7.13), the version the
-2026Q3 release ships. Reproduces what `kmtemplate/containous/traefik`
+2026Q3 release ships. Reproduces what the GitOps Manager agent
 installed:
 
 - **A DaemonSet,** as before, on `sku=general` nodes. Its selector
@@ -505,67 +481,36 @@ checked against their inputs.
 
 ## Tested
 
-**Every component, tested locally the same way:** it renders for each cloud
-it supports, with no `kind: Secret`, images at the release's versions,
-`validate.yaml` failures checked, and the render compared with what kmtemplate
-installs today. Differences are listed in each `values.yaml`.
+**On k3s, on GitHub Actions, end to end:**
+- The setup from nothing on a Windows PC (`prereqs.ps1`, then `setup.sh`), on
+  two PCs.
+- `install-core-stack` for the whole stack: every component rendered,
+  committed to the CD repo and synced by Argo CD, with the addresses served
+  over HTTPS.
+- The example app: built, pushed to the local registry and deployed through
+  the CD repo.
+- An upgrade of the stack from one release to the next.
 
-**The workflows:** every `with:` key across all 20 workflows and 6 actions is
-a declared input, every required input and secret is supplied, every
-`inputs.x` a workflow or action references is declared, and every `needs`
-names a job (checked by script, 29 Oct 2026, after `core-stack.yml` was
-regenerated).
+**For every cloud, locally only:**
+- Each component renders for each cloud it supports, with no `kind: Secret`
+  and images at the release's versions. Each chart's own checks
+  (`validate.yaml`) stop a render with a clear message when a setting is
+  missing or wrong.
+- Each render was compared with what the GitOps Manager agent installs today.
+  The differences are listed in each component's `values.yaml`.
+- Every `with:` key across the workflows and actions is a declared input,
+  every required input and secret is supplied, and every `needs` names a job.
 
-**The restructure, webhooks and render checks (29 Oct 2026, Helm 3.18.6,
-kustomize 5.8.1):**
-- **`render.sh` end to end** on external-secrets (both clouds, Pod Identity
-  and IRSA), argo-cd (both clouds, ExternalSecrets on and off),
-  aws-load-balancer-controller and eck-operator (both clouds), and every
-  other component: each renders, and each output builds with kustomize. The
-  kept output is byte-identical to `helm template`'s.
-- **`filter.py` and `render.sh`:** `python3
-  .github/actions/render-component/test_filter.py` (empty Secrets pass, any
-  `data`/`stringData` fails, `render-drop.yaml`, `set_base64_values`).
-- **ECK with the webhook on** matches kmcore's `eck_operator.yaml` object for
-  object, except the Helm labels and the sku placement.
-- **The LBC render** has the CA in all nine webhooks' caBundle, no Secret, no
-  private key and nothing of cert-manager's; each `validate.yaml` failure
-  checked.
-- **`argocd-app-sync`'s Application** with and without `ignore_differences`,
-  against a stub kubectl.
-
-**Traefik and the shared actions in detail (28 Oct 2026, Helm 3.18.6,
-kustomize 5.8.1):**
-- **The Traefik chart, for both clouds:** the objects rendered, the
-  annotations, the ports, the ExternalSecret keys, the dashboard host, no
-  Secrets.
-- **The chart's own checks:** a missing subnet list, a missing address and an
-  unknown cloud each stop the render with a clear message.
-- **`render.sh` end to end:** values layered in order (client and cluster
-  files win), a comma-separated subnet list kept intact, and output that
-  builds with kustomize.
-- **Every `with:` key passed to a local action or reusable workflow** is a
-  declared input, and every required input is supplied.
-
-**Not tested:**
-- Anything in GitHub Actions.
-- The commit, rollback, cloud login, kubeconfig and Argo CD sync steps.
-- Calling `./.github/workflows/install-component.yml` from `traefik.yml` when
-  `traefik.yml` is itself called from another repo. GitHub resolves `./`
-  against the calling workflow's own commit, as far as I know; confirm on the
-  first run.
-- ESO reading JSON properties from Key Vault in the clients' setup.
-- The Pod Identity → `EKSManagerAgentRole` hop for External Secrets.
-- External Secrets taking over the `repo-secret` Terraform wrote, and merging
-  into its `argocd-secret`.
-- Argo CD honouring the `ignoreDifferences` for the injected caBundles and
-  the operator-filled Secrets (no drift, and a sync leaves them alone).
-- The LBC webhook serving with the Terraform certificate.
-
-## Still to do
-
-- Renovate config for the chart and action pins
-- **Timeouts, to iterate on after the first runs.** install-component's job
-  timeout is 45 minutes, but a component's sync wait plus its rollback wait
-  can be longer: eck-stack waits up to 2400 s for the sync and again for the
-  rollback. Recorded, not changed.
+**Not yet run on AWS, Azure or Google Cloud:**
+- The workflows as a whole: cloud login, kubeconfig, the commit to the CD
+  repo, the Argo CD sync and the rollback.
+- External Secrets reading from Secrets Manager (through Pod Identity), Key
+  Vault and Secret Manager, and taking over the Argo CD repo secret the
+  bootstrap wrote.
+- Argo CD leaving alone the certificates the operators write on the cluster
+  (the `ignoreDifferences` for injected caBundles and operator-filled
+  Secrets).
+- The AWS Load Balancer Controller's webhook serving with the bootstrap's
+  certificate.
+- The node pool operators (ACK, Azure Service Operator, Config Connector).
+- ARC runner sets.

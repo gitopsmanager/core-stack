@@ -7,8 +7,8 @@ on the Deployment's immutable selector after the Service and APIService had
 already been repointed, leaving the metrics API with no backend.
 */ -}}
 {{- $g := .Values.global.gom -}}
-{{- if not (has $g.cloud (list "aws" "azure" "gcp")) -}}
-{{- fail (printf "global.gom.cloud must be aws, azure or gcp, got %q" $g.cloud) -}}
+{{- if not (has $g.cloud (list "aws" "azure" "gcp" "local")) -}}
+{{- fail (printf "global.gom.cloud must be aws, azure, gcp or local, got %q" $g.cloud) -}}
 {{- end -}}
 {{- if and (eq $g.cloud "aws") (ne (toString .Values.install.eksAddonRemoved) "true") -}}
 {{- fail "metrics-server on EKS: clusters GitOps Manager builds run it as the EKS managed add-on. Remove the add-on first, then set install.eksAddonRemoved=true (workflow input eks_addon_removed)" -}}

@@ -103,6 +103,15 @@ apmServer:
 # Secret as the agent did it: the render refuses plain Secrets, and ECK merges
 # an inline config with the output settings exactly as it does a referenced
 # one.
+# How Argo CD applies the three Beats: true replaces each whole object
+# (sync option Replace=true). On by default, for a cluster the agent
+# installed: there spec.configRef was set by the agent's own server-side
+# apply, Argo CD's server-side apply cannot remove a field another manager
+# owns, and ECK rejects a Beat with both config and configRef. A replace sets
+# the whole spec; ECK re-adds its own association annotations after each one.
+# false in a client's or cluster's values file: an ordinary apply.
+beatsReplace: true
+
 filebeat:
   resources:
     requests:
@@ -257,16 +266,13 @@ corednsCustom:
 # through the Elasticsearch API once the stack was up
 # (kubeapi.set_seven_day_ilm_policy). Without them Elasticsearch keeps logs
 # and metrics forever, and a new cluster fills its 1000Gi data volumes. Here
-# a Job applies them after every Argo CD sync (a PostSync hook) and every
-# helm install or upgrade; each request is a PUT, so re-applying is harmless.
-# The defaults are exactly what the agent sent. A change takes effect on the
+# eck-stack.yml applies them as its last step, once the stack is synced and
+# healthy (components/eck-stack/apply-ilm.py, through kubectl); each request
+# is a PUT, so re-applying on every install is harmless. false: nothing is
+# applied. The defaults are exactly what the agent sent. A change takes effect on the
 # next rollover of each data stream, not on indices already rolled over.
 ilm:
   enabled: true
-  # Empty: the Elasticsearch image at stackVersion. It ships curl (its base
-  # image, ubi9-minimal, has it), and it is already on the eck nodes. Set an
-  # image pinned by exact tag only to override.
-  image: ""
   # The policies the Beats' and the built-in logs and metrics data streams
   # use, and Stack Monitoring's.
   sevenDay:
@@ -293,19 +299,6 @@ ilm:
   # APM traces (traces-apm*), through traces@custom: Elasticsearch's own
   # built-in 7-day policy.
   tracesPolicy: 7-days@lifecycle
-  # How long the Job waits for Elasticsearch to answer green or yellow, and
-  # how long it may run in all. Argo CD only starts it once the stack is
-  # Healthy, so the wait is normally short.
+  # How long the step waits for Elasticsearch to answer green or yellow. It
+  # runs once the stack is Healthy, so the wait is normally short.
   waitTimeoutSeconds: 600
-  activeDeadlineSeconds: 900
-  backoffLimit: 1
-  # Kept a day after it finishes, so its log can be read; the next sync
-  # replaces it anyway.
-  ttlSecondsAfterFinished: 86400
-  resources:
-    requests:
-      memory: 32Mi
-      cpu: 10m
-    limits:
-      memory: 128Mi
-      cpu: 200m

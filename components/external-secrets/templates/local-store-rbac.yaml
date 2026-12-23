@@ -1,6 +1,6 @@
 {{- /* Copyright (c) 2026 GitOps Manager, S.L. SPDX-License-Identifier: Apache-2.0 */ -}}
-{{- if and .Values.global.gom.local .Values.clusterSecretStore.enabled }}
-# A local test cluster only (global.gom.local; examples/k3s): the operator's
+{{- if and (eq .Values.global.gom.cloud "local") .Values.clusterSecretStore.enabled }}
+# A local test cluster only (global.gom.cloud local; examples/k3s): the operator's
 # service account may read the Secrets in the store's namespace, and nothing
 # else. The namespace is made, and filled, by whoever set the cluster up: it
 # is not this chart's, so removing the component never removes the secrets.

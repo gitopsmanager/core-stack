@@ -225,11 +225,15 @@ if [[ -n "$CORE_STACK_REPO" ]]; then
   # An organization's Apps and a personal account's are on different pages.
   # What kind of account a name is, GitHub tells anyone, without a sign-in.
   owner_kind=""
-  if command -v python3 >/dev/null 2>&1; then
-    owner_kind=$(python3 -c 'import json,sys,urllib.request
+  # The first Python that runs: on Windows "python3" is often a stub that
+  # only opens the Microsoft Store.
+  for py in python3 python; do
+    [[ -z "$owner_kind" ]] || break
+    command -v "$py" >/dev/null 2>&1 || continue
+    owner_kind=$("$py" -c 'import json,sys,urllib.request
 r=urllib.request.Request("https://api.github.com/users/"+sys.argv[1],headers={"Accept":"application/vnd.github+json","User-Agent":"core-stack-k3s-teardown"})
 print(json.load(urllib.request.urlopen(r,timeout=20)).get("type",""))' "$OWNER" 2>/dev/null || true)
-  fi
+  done
   case "$owner_kind" in
     Organization) APPS_PAGE="https://github.com/organizations/$OWNER/settings/apps" ;;
     User)         APPS_PAGE="https://github.com/settings/apps" ;;

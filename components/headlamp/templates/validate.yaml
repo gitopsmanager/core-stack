@@ -7,8 +7,8 @@ host, or a secret looked up under the wrong key, is worse than no render at
 all.
 */ -}}
 {{- $g := .Values.global.gom -}}
-{{- if not (has $g.cloud (list "aws" "azure" "gcp")) -}}
-{{- fail (printf "global.gom.cloud must be aws, azure or gcp, got %q" $g.cloud) -}}
+{{- if not (has $g.cloud (list "aws" "azure" "gcp" "local")) -}}
+{{- fail (printf "global.gom.cloud must be aws, azure, gcp or local, got %q" $g.cloud) -}}
 {{- end -}}
 {{- if .Values.ui.enabled -}}
 {{- $_ := required "global.gom.cluster is required: it names the UI host and the redirect URI" $g.cluster -}}

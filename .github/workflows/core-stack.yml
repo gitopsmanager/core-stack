@@ -370,7 +370,7 @@ on:
         required: false
         default: true
       install_aws_load_balancer_controller:
-        description: 'AWS. Install the AWS Load Balancer Controller. Off only where no AWS load balancer can be made (a local test cluster, examples/k3s): Traefik''s Service is then the cluster''s own to serve.'
+        description: AWS. Install the AWS Load Balancer Controller.
         type: boolean
         required: false
         default: true
@@ -1216,7 +1216,6 @@ jobs:
       cd_app_client_id: ${{ inputs.cd_app_client_id }}
       requested_by: ${{ inputs.requested_by }}
       request_id: ${{ inputs.request_id }}
-      rollback_on_failure: ${{ inputs.rollback_on_failure }}
     secrets:
       cd_app_private_key: ${{ secrets.cd_app_private_key }}
 
@@ -1250,7 +1249,6 @@ jobs:
       requested_by: ${{ inputs.requested_by }}
       request_id: ${{ inputs.request_id }}
       dns_zone: ${{ inputs.dns_zone }}
-      rollback_on_failure: ${{ inputs.rollback_on_failure }}
     secrets:
       cd_app_private_key: ${{ secrets.cd_app_private_key }}
 

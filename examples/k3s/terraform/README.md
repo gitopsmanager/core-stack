@@ -41,8 +41,8 @@ Run them from this folder.
 terraform init
 terraform apply \
   -var kubeconfig="$HOME/.kube/k3s.yaml" \
-  -var cluster_name=client-k3s \
-  -var cd_repo_url=https://github.com/client/client-cd.git
+  -var cluster_name=k3s-local \
+  -var cd_repo_url=https://github.com/<your-org>/continuous-deployment.git
 ```
 
 Other variables, with their defaults, are in `variables.tf`: `core_stack_dir`,

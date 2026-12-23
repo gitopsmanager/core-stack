@@ -11,9 +11,10 @@
 #
 # DATA. This workflow creates the stack and applies size changes. A stack
 # version change is an upgrade and goes through the paid upgrade plan:
-# snapshot first, then approval. Elasticsearch cannot be downgraded, and
-# rollback_on_failure does not undo a version that has already started
-# rolling out. The Elasticsearch resource is never pruned or deleted by
+# snapshot first, then approval. Elasticsearch cannot be downgraded, so this
+# workflow never rolls back: when the sync or the health check fails, what was
+# committed stays and the run fails, for the problem to be fixed forward. The
+# Elasticsearch resource is never pruned or deleted by
 # Argo CD.
 #
 # Before this, on the cluster: Argo CD and its infra project, the eck-operator
@@ -37,7 +38,7 @@ on:
         type: string
         required: true
       cloud:
-        description: aws | azure | gcp
+        description: aws | azure | gcp | local
         type: string
         required: true
       environment:
@@ -121,10 +122,6 @@ on:
         type: string
         required: false
         default: ""
-      rollback_on_failure:
-        type: boolean
-        required: false
-        default: true
       render_only:
         description: Render, upload the folder as an artifact, and stop (install-component's render_only).
         type: boolean
@@ -164,9 +161,8 @@ jobs:
       component: eck-stack
       # Fixed: the agent's namespace, and part of every ingress host.
       namespace: eck
-      # A first install brings Elasticsearch up and only then runs the ILM
-      # PostSync Job (which may wait up to its own 900s deadline): the
-      # default 600s is not enough for both.
+      # A first install brings Elasticsearch up from nothing: the default
+      # 600s is not enough.
       sync_timeout_seconds: "2400"
       # Before the render: adopt storage grown by hand (volumes never shrink),
       # refuse a lower master or data count. See the script.
@@ -194,10 +190,64 @@ jobs:
       cd_repo: ${{ inputs.cd_repo }}
       cd_branch: ${{ inputs.cd_branch }}
       cd_app_client_id: ${{ inputs.cd_app_client_id }}
-      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+      # Never rolled back: a failed install or upgrade is left as it is and the
+      # run fails. Elasticsearch cannot go back a version.
+      rollback_on_failure: false
       render_only: ${{ inputs.render_only }}
       client_ref: ${{ inputs.client_ref }}
       requested_by: ${{ inputs.requested_by }}
       request_id: ${{ inputs.request_id }}
     secrets:
       cd_app_private_key: ${{ secrets.cd_app_private_key }}
+
+  # Configuration the stack needs once it runs: the index lifecycle (ILM)
+  # policies, set through the Elasticsearch API as the agent did. Without them
+  # logs and metrics are kept forever and the data volumes fill. After the
+  # install, which has waited for the stack to be synced and healthy; through
+  # kubectl only (components/eck-stack/apply-ilm.py). What is sent comes from
+  # the ilm.* values, the client's own files included; ilm.enabled false
+  # applies nothing. A failure here fails the run and changes nothing else.
+  ilm:
+    name: ILM policies
+    needs: eck-stack
+    if: ${{ !inputs.render_only }}
+    runs-on: ${{ inputs.runs_on }}
+    timeout-minutes: 20
+    steps:
+      - name: Check out core-stack
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.core_stack_repo }}
+          ref: ${{ inputs.core_stack_ref }}
+          path: core-stack
+          persist-credentials: false
+
+      - name: Cloud login
+        uses: ./core-stack/.github/actions/cloud-login
+        with:
+          cloud: ${{ inputs.cloud }}
+          aws_region: ${{ inputs.aws_region }}
+          aws_auth: ${{ inputs.aws_auth }}
+          aws_role_arn: ${{ inputs.aws_role_arn }}
+          azure_auth: ${{ inputs.azure_auth }}
+          azure_client_id: ${{ inputs.azure_client_id }}
+          azure_tenant_id: ${{ inputs.azure_tenant_id }}
+          azure_subscription_id: ${{ inputs.azure_subscription_id }}
+          gcp_auth: ${{ inputs.gcp_auth }}
+          gcp_project: ${{ inputs.gcp_project }}
+          gcp_workload_identity_provider: ${{ inputs.gcp_workload_identity_provider }}
+          gcp_service_account: ${{ inputs.gcp_service_account }}
+
+      - name: Kube context
+        uses: ./core-stack/.github/actions/kube-context
+        with:
+          cloud: ${{ inputs.cloud }}
+          cluster: ${{ inputs.cluster }}
+          aws_region: ${{ inputs.aws_region }}
+          azure_resource_group: ${{ inputs.azure_resource_group }}
+          gcp_project: ${{ inputs.gcp_project }}
+          gcp_location: ${{ inputs.gcp_location }}
+
+      - name: Apply the index lifecycle policies
+        shell: bash
+        run: python3 core-stack/components/eck-stack/apply-ilm.py --namespace eck

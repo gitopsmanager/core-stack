@@ -24,7 +24,7 @@
 # chart's tpl'd args and annotations can read them too.
 global:
   gom:
-    cloud: ""        # aws | azure | gcp
+    cloud: ""        # aws | azure | gcp | local
     cluster: ""      # cluster name, as in the env map. Also the TXT owner id.
     dnsZone: ""      # the zone's subdomain, e.g. use-dev.example.com
     aws:

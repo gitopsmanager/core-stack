@@ -11,7 +11,7 @@
   "dns_zone_project": "client-shared",
   "dns_zone_type": "private",
   "gcp_secrets_project": "client-shared",
-  "cd_repo": "client/client-cd",
+  "cd_repo": "<your-org>/continuous-deployment",
   "cd_app_client_id": "Iv23liExampleClient0",
   "github_org": "client",
   "install_eck": false

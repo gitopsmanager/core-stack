@@ -50,7 +50,10 @@ FROM_CREATE = {
     "platform_identities": "platform_identities",
 }
 REQUIRED = ["runs_on", "cloud", "environment", "cluster", "dns_zone", "zone_prefix", "cd_repo"]
-CLOUDS = ("aws", "azure", "gcp")
+# local: a local test cluster (k3s on the person's own PC, examples/k3s). It
+# has no cloud: its jobs run on its own runner (gom-local), and the CD App is
+# read from the cluster's own secret store, so no cd_app_client_id is asked.
+CLOUDS = ("aws", "azure", "gcp", "local")
 
 
 def fail(msg):
@@ -145,8 +148,12 @@ def main():
         fail(f"{stack_path}: 'cluster' is {cfg['cluster']!r}, not {a.cluster!r}")
     # The cloud's long-job runners unless the stack file or --runner says:
     # every runner label names its cloud (gom-aws-long, gom-azure-long ...).
+    # A local cluster has one runner of its own, gom-local.
     if not cfg.get("runs_on"):
-        cfg["runs_on"] = a.runner or (f"gom-{cfg['cloud']}-long" if cfg.get("cloud") else "")
+        if cfg.get("cloud") == "local":
+            cfg["runs_on"] = "gom-local"
+        else:
+            cfg["runs_on"] = a.runner or (f"gom-{cfg['cloud']}-long" if cfg.get("cloud") else "")
     repo = a.repo or os.environ.get("GITHUB_REPOSITORY", "")
     ref = a.ref or os.environ.get("GITHUB_SHA", "")
     if repo:
@@ -159,7 +166,7 @@ def main():
     missing = [k for k in REQUIRED + ["core_stack_repo", "core_stack_ref"] if not cfg.get(k)]
     if missing:
         fail(f"missing: {', '.join(missing)} (set them in {stack_path})")
-    if not cfg.get("cd_app_client_id"):
+    if cfg["cloud"] != "local" and not cfg.get("cd_app_client_id"):
         fail(f"cd_app_client_id is required: the CD repo is written as the CD App (set it in {stack_path})")
     if cfg["cloud"] == "gcp":
         gmiss = [k for k in ("gcp_project", "gcp_location") if not cfg.get(k)]

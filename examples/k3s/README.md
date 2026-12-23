@@ -21,12 +21,13 @@ Everything below is run from a clone of **your own copy** of this repo, so
 make the two repos first. Both go in the same GitHub account or organization,
 and you need admin rights on both.
 
-On Windows the prerequisites script makes both for you: see
-[Windows: one script](#windows-one-script). On macOS and Linux:
+The prerequisites script for your system makes both for you, and gets the PC
+ready: see [One script](#one-script). To make them by hand instead:
 
 **1. A private copy of this repo, cloned to your PC.** The workflows run
 there, and the runner on your PC is registered on it. On GitHub, create a new
-**private**, empty repo (no README), for example `client/core-stack`.
+**private**, empty repo (no README): `<your-org>/core-stack`, where
+`<your-org>` is your GitHub organization or your own user name.
 [This link](https://github.com/new?name=core-stack&visibility=private) opens
 GitHub's page with the name and Private filled in; choose your organization
 under **Owner**. Then:
@@ -34,7 +35,7 @@ under **Owner**. Then:
 ```bash
 git clone https://github.com/gitopsmanager/core-stack.git
 cd core-stack
-git remote set-url origin https://github.com/client/core-stack.git
+git remote set-url origin https://github.com/<your-org>/core-stack.git
 git push -u origin main --follow-tags
 ```
 
@@ -43,8 +44,8 @@ registered on, and on a public repo anyone can open a pull request that
 starts one.
 
 **2. A CD repo.** The stack's rendered files are committed there, and Argo CD
-reads them from it. On GitHub, create a new **private** repo, for example
-`client/continuous-deployment`
+reads them from it. On GitHub, create a new **private** repo,
+`<your-org>/continuous-deployment`
 ([this link](https://github.com/new?name=continuous-deployment&visibility=private)),
 and tick **Add a README file** so that it has a first commit. Nothing else
 goes in it.
@@ -53,52 +54,102 @@ A copy is made once. Nothing here brings a copy up to a newer release: with a
 subscription the GUI's sync does that, and it leaves your own files (your
 stack file) as they are.
 
-### Windows: one script
+### One script
 
-A new Windows PC needs nothing first, not even git. In PowerShell, in the
-folder your clones live in:
+One script for each kind of PC gets the PC ready, makes your two repos and
+writes the stack file. A new PC needs nothing first, not even git or a clone.
+Run it in the folder your clones live in.
+
+**Windows**, in PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/gitopsmanager/core-stack/main/examples/k3s/prereqs.ps1 -OutFile prereqs.ps1
 powershell -ExecutionPolicy Bypass -File .\prereqs.ps1 -Install
 ```
 
-The first line saves the script next to you, so you can read it before you
-run it. `-ExecutionPolicy Bypass` lets this one run start a script that is
-not signed; it changes no setting on the PC. What the script does, in order:
+**macOS**, in Terminal. [Homebrew](https://brew.sh) must be installed first:
 
-1. **WSL 2.** When it is missing it is installed (Windows asks you to allow
-   that one step as an administrator) and the script stops. Restart the PC
-   and run the second line again.
-2. **The tools**, with winget: Git, podman, kubectl, helm, terraform, python,
-   mkcert and the Azure CLI.
-3. **Your repos.** It asks for your GitHub organization (or user name), the
+```bash
+curl -fsSLO https://raw.githubusercontent.com/gitopsmanager/core-stack/main/examples/k3s/prereqs-macos.sh
+bash prereqs-macos.sh --install
+```
+
+**Linux with apt** (Ubuntu, Debian). With `sudo`, because k3s needs rootful
+podman; git still runs as you:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/gitopsmanager/core-stack/main/examples/k3s/prereqs-linux.sh
+sudo bash prereqs-linux.sh --install
+```
+
+The first line saves the script next to you, so you can read it before you
+run it. On Windows, `-ExecutionPolicy Bypass` lets this one run start a
+script that is not signed; it changes no setting on the PC. What the script
+does, in order:
+
+1. **Windows only: WSL 2**, with Windows' Virtual Machine Platform, which
+   podman needs. When either is missing it is installed (Windows asks you to
+   allow that one step as an administrator) and the script stops. Restart the
+   PC and run the second line again.
+2. **The tools**: Git, podman, kubectl, helm, terraform, python, mkcert and
+   openssl, with winget, Homebrew or apt-get.
+3. **podman.** On Windows and macOS its machine is made when there is none
+   and started when it is stopped. Everything about the PC is finished before
+   GitHub comes into it: while anything above is missing, the script goes no
+   further.
+4. **Your repos.** It asks for your GitHub organization (or user name), the
    name for your copy (`core-stack`), the name of your CD repo
-   (`continuous-deployment`) and the folder to clone into. For a repo that
-   does not answer it shows GitHub's create page, with the owner, the name
-   and Private filled in, and opens it when you press Enter: you press
+   (`continuous-deployment`) and the folder to clone into. It then says that
+   git is about to look for them on GitHub and why it may ask you to sign in
+   (see below), and waits for you. For a repo that does not answer it shows
+   what git said and GitHub's create page, with the owner, the name and
+   Private filled in, and opens it when you press Enter: you press
    **Create**. Leave **Add a README file** unticked for the copy and tick it
-   for the CD repo.
-4. **Your copy.** It clones the public repo into `<folder>\core-stack`,
+   for the CD repo. `q` stops the script there.
+5. **Your copy.** It clones the public repo into `<folder>/core-stack`,
    points that clone at your copy and pushes. A copy that already has files
    is cloned as it is, and the script says which release it holds: it never
    updates one.
-5. **The stack file.** It writes `stacks/k3s-local.json` from the example
-   with your CD repo in it, and tells you the three git commands that commit
-   it. A stack file that is already there is never changed.
-6. **podman's machine, the Azure CLI's sign-in, the identity bootstrap, the
-   ports**, as below.
+6. **Headlamp.** It asks whether you have a Microsoft Entra tenant you
+   administer, which Headlamp's sign-in needs. Yes: it installs the Azure
+   CLI and checks its sign-in. No: Headlamp is left out, and everything else
+   works.
+7. **The stack file.** It writes `stacks/k3s-local.json` from the example
+   with your CD repo and your answer about Headlamp in it, and tells you the
+   three git commands that commit it. A stack file that is already there is
+   never changed, and it decides about Headlamp.
+8. **The ports**, as below.
 
-The script is given no GitHub sign-in and no token. The clone and the push
-are git's own, and git asks you to sign in, in the browser, the first time.
-"Does not answer" means git on this PC got no answer: the repo is not there,
-or git's sign-in cannot read it.
+**The GitHub sign-in.** The script is given no GitHub sign-in and no token.
+Looking for your repos, the clone and the push are git's own, and git asks
+you to sign in the first time. On Windows that is a window or the browser
+(Git Credential Manager). On macOS and Linux it is the same where a
+credential manager is set up; otherwise git asks in the terminal for your
+GitHub user name and a personal access token, or you run the script with
+`--ssh` to use the SSH key you already have on GitHub. The sign-in is needed
+because both repos are private. It belongs to git and stays on the PC; the
+script cannot read it. Like git's sign-in on any PC it reaches every repo
+your account can; the script runs git only on your two repos and the public
+one. "Does not answer" means git on this PC got no answer: the repo is not
+there, or git is signed in as an account that cannot see it. The script shows
+git's own message.
 
-Give the answers on the command line to be asked nothing: `-Owner`,
-`-CoreStackRepo`, `-CdRepo`, `-Folder`, `-Cluster`.
+Give the answers on the command line to be asked nothing:
 
-Run from a clone (`.\examples\k3s\prereqs.ps1`), the same script checks the
-PC and leaves the repos alone.
+| | Windows | macOS and Linux |
+|---|---|---|
+| Organization or user | `-Owner` | `--owner` |
+| Name of your copy | `-CoreStackRepo` | `--core-stack-repo` |
+| Name of your CD repo | `-CdRepo` | `--cd-repo` |
+| Folder to clone into | `-Folder` | `--folder` |
+| Cluster name | `-Cluster` | `--cluster` |
+| You have an Entra tenant | `-WithHeadlamp` | `--with-headlamp` |
+| You have none | `-SkipHeadlamp` | (the default when not asked) |
+| git over SSH | | `--ssh` |
+
+Run from a clone (`examples/k3s/prereqs.ps1`, `prereqs-macos.sh` or
+`prereqs-linux.sh`), the same script checks the PC and leaves the repos
+alone.
 
 The setup is given no GitHub sign-in and no token for these. It reads the
 first from the clone it runs in and the second from the stack file, and the
@@ -110,9 +161,12 @@ approve yourself in the browser.
 **Accounts**
 
 - The two repos above.
-- For Headlamp sign-in: a Microsoft Entra tenant in which you may create
-  applications. No Azure subscription is needed. Without one, pass
-  `--skip-headlamp` and leave Headlamp out.
+- For Headlamp sign-in: a Microsoft Entra tenant you administer (Global
+  Administrator or Privileged Role Administrator: the setup makes two
+  applications and grants one a Microsoft Graph permission). No Azure
+  subscription is needed. Without such a tenant, set
+  `"install_headlamp": false` in the stack file and Headlamp is left out;
+  nothing is then asked of Azure.
 
 **On the PC**
 
@@ -122,10 +176,10 @@ approve yourself in the browser.
 | kubectl, helm | |
 | terraform | 1.11 or newer |
 | git | Signed in to GitHub well enough to clone and push your copy |
-| python3 | 3.11 or newer |
+| Python | 3.11 or newer. On Windows the command may be `python` or `py`: the setup finds the one that runs |
 | mkcert | Makes the certificate. See [The certificate](#the-certificate) |
 | openssl | Ships with Git for Windows. Only used to create the GitHub App |
-| Azure CLI | Signed in to the tenant: `az login --allow-no-subscriptions`. Not needed with `--skip-headlamp` |
+| Azure CLI | Only for Headlamp. Signed in to the tenant: `az login --allow-no-subscriptions` |
 
 On Windows run everything from **Git Bash**, and write paths with forward
 slashes (`c:/git/...`). Bash removes backslashes.
@@ -133,35 +187,39 @@ slashes (`c:/git/...`). Bash removes backslashes.
 **Check the PC, or let a script set it up**
 
 One script for each kind of PC checks everything in the table above,
-podman, the Azure CLI's sign-in, the ports, and that the identity bootstrap is
-checked out next to this repo. Run plainly it changes nothing and prints the
-command for each thing that is missing:
+podman, the Azure CLI's sign-in and the ports. Run plainly it changes nothing
+and prints the command for each thing that is missing:
 
 | PC | Check | Install what is missing |
 |---|---|---|
-| Windows (PowerShell) | `.\prereqs.ps1` | `.\prereqs.ps1 -Install` (winget; see [Windows: one script](#windows-one-script)) |
+| Windows (PowerShell) | `.\prereqs.ps1` | `.\prereqs.ps1 -Install` (winget) |
 | macOS | `bash prereqs-macos.sh` | `bash prereqs-macos.sh --install` (Homebrew) |
-| Linux with apt (Ubuntu, Debian) | `bash prereqs-linux.sh` | `bash prereqs-linux.sh --install` (apt-get, with sudo) |
+| Linux with apt (Ubuntu, Debian) | `sudo bash prereqs-linux.sh` | `sudo bash prereqs-linux.sh --install` (apt-get) |
 
-With the install option it installs the missing tools, clones
-[gitopsmanager-identity-bootstrap](https://github.com/gitopsmanager/gitopsmanager-identity-bootstrap)
-next to this repo, and on Windows and macOS makes podman's machine when there
-is none and starts it when it is stopped. Add `-SkipHeadlamp` or
-`--skip-headlamp` to leave out the Azure CLI and the identity bootstrap. Each
-can be run again at any time: what is already there is left alone.
+With the install option it installs the missing tools, and on Windows and
+macOS makes podman's machine when there is none and starts it when it is
+stopped. Run on its own, as one downloaded file, it also makes your repos and
+writes the stack file: see [One script](#one-script). The Azure CLI is only
+asked for when the stack file installs Headlamp: all three follow
+`"install_headlamp"` in `stacks/k3s-local.json`, and ask when there is no
+stack file yet. Each can be run again at any time: what is already there is
+left alone.
 
 If PowerShell refuses to run scripts:
 `powershell -ExecutionPolicy Bypass -File .\prereqs.ps1`.
 
-On Windows the script looks at WSL 2 first, and stops when it has just
-installed it: nothing after that can be finished before the restart.
+On Windows the script looks at WSL 2 and the Virtual Machine Platform first,
+and stops when it has just installed them: nothing after that can be finished
+before the restart.
 
 No script can do these for you:
 
 - the restart Windows asks for when it installs WSL 2. Run the script again
   after it.
 - the Azure CLI's sign-in, in a browser: `az login --allow-no-subscriptions`
-  (not needed with `--skip-headlamp`)
+  (only for Headlamp). It is the Azure CLI's own, kept by it on the PC, and
+  it can do in the tenant whatever your account can; the setup uses it to
+  make Headlamp's two applications and nothing else.
 - on Windows, giving podman more memory (see **Memory and disk** below)
 
 **podman, the first time**
@@ -219,11 +277,18 @@ connection that is the longest part.
 
 In your copy of this repo, copy
 [`stacks/example-k3s.json`](../../stacks/example-k3s.json) to
-`stacks/k3s-local.json` and set `cd_repo` to your CD repo. Leave
-`cd_app_client_id` for step 4. Commit and push.
+`stacks/k3s-local.json` and set `cd_repo` to your CD repo,
+`<your-org>/continuous-deployment`. Without an Entra tenant you administer,
+also set `"install_headlamp": false`. Commit and push.
 
-On Windows the prerequisites script has written this file already: commit
-and push it.
+The prerequisites script, run on its own, has written this file already:
+commit and push it with the three commands it printed.
+
+The file is short because a local cluster has no cloud. It says
+`"cloud": "local"`, and there is nothing in it about AWS, Azure or Google
+Cloud: no region, no role, no subnets, no App ID. A stack file that names a
+cloud is refused on the local runner, and a local stack file is refused on a
+cloud runner.
 
 ### 2. Fill the image cache
 
@@ -252,9 +317,9 @@ It works out your two repos and shows them before it makes anything, for you
 to confirm:
 
 ```
-  Core-stack repo   client/core-stack   (from this clone's origin)
-  CD repo           client/continuous-deployment   (from stacks/k3s-local.json)
-  Owner             client, an organization
+  Core-stack repo   <your-org>/core-stack   (from this clone's origin)
+  CD repo           <your-org>/continuous-deployment   (from stacks/k3s-local.json)
+  Owner             <your-org>, an organization
 ```
 
 `--help` lists the options, among them `--core-stack-repo`, `--cd-repo` and
@@ -269,11 +334,14 @@ in the browser, and each can do one thing only:
 | The GitHub App | Click **Create GitHub App**, then install it on your CD repo only | Write to that one repo. The setup checks, and does not go on if the App was installed on all repositories or on any other repo |
 | The runner | Copy a registration code from your core-stack repo's **Settings -> Actions -> Runners -> New self-hosted runner** page and paste it | Register a runner on that one repo, for an hour |
 
-For Headlamp sign-in the setup runs `create-headlamp-app.sh` from the
-identity bootstrap. Check out
-[gitopsmanager-identity-bootstrap](https://github.com/gitopsmanager/gitopsmanager-identity-bootstrap)
-next to this repo first (the prerequisite script does it), or name the script
-with `--identity-bootstrap`.
+**Headlamp follows the stack file.** With `"install_headlamp": false` the
+setup asks nothing of Azure and skips the Headlamp step below. Otherwise it
+needs the Azure CLI signed in to an Entra tenant you administer, and runs
+`create-headlamp-app.sh` from
+[gitopsmanager-identity-bootstrap](https://github.com/gitopsmanager/gitopsmanager-identity-bootstrap).
+It downloads that one script itself, at the commit this release was tested
+with. A checkout of that repo next to this one is used instead when there is
+one, and `--identity-bootstrap` names another.
 
 The setup checks everything before it makes anything. Then it:
 
@@ -283,9 +351,9 @@ The setup checks everything before it makes anything. Then it:
    GitHub App**, then install the App on your **CD repo only**: choose **Only
    select repositories** and tick that one. Any other choice is not accepted;
    the setup says what it found and waits while you change it.
-3. Creates two Entra applications, `headlamp` and
-   `gitopsmanager-headlamp-patch-url`, and restarts k3s so its API server
-   accepts their sign-in.
+3. When the stack file installs Headlamp: creates two Entra applications,
+   `headlamp` and `gitopsmanager-headlamp-patch-url`, and restarts k3s so its
+   API server accepts their sign-in.
 4. Makes a certificate for `*.k3s.localhost` with mkcert and adds mkcert's
    certificate authority to your PC's trusted list. Your PC may ask you to
    confirm, or for your password. See [The certificate](#the-certificate).
@@ -296,7 +364,7 @@ The setup checks everything before it makes anything. Then it:
    (or the whole line) and paste it into the setup. The code is used straight
    away; if GitHub refuses it, reload the page for a new one and paste that.
 
-It takes about five minutes. It does not install the stack: step 5 does.
+It takes about five minutes. It does not install the stack: step 4 does.
 
 **Run it again at any time.** Each step looks at what is there first and
 keeps what is already done: the cluster, the GitHub App, the Entra
@@ -304,24 +372,15 @@ applications, the certificate, Argo CD, the runner. A run that stopped part
 way is finished by running it again with the same options. To start from
 nothing instead, [remove it](#removing-it) first.
 
-### 4. The App's line
+**Nothing to copy afterwards.** The GitHub App is not named in the stack
+file and its private key is not on GitHub at all. The setup stored both in
+the cluster's own secret store (the Secret `global-cd-repo-secret` in
+`gom-local-secrets`), and the workflows, which run on the runner on your PC,
+read them there each time they write to your CD repo. On a real cluster the
+App is `cd_app_client_id` in the stack file and its key is an Actions secret,
+`CD_APP_PRIVATE_KEY`; a local cluster has neither.
 
-The setup prints one line for the stack file, for example:
-
-```json
-"cd_app_client_id": "Iv23liXXXXXXXXXXXXXX",
-```
-
-Put it in `stacks/k3s-local.json`, commit and push.
-
-The line is not secret: it is the App's public ID. The App's private key is
-not on GitHub at all. The setup stored it in the cluster's own secret store
-(the Secret `global-cd-repo-secret` in `gom-local-secrets`), and the
-workflows, which run on the runner on your PC, read it there each time they
-write to your CD repo. On a real cluster the key is an Actions secret,
-`CD_APP_PRIVATE_KEY`; a local cluster has none and does not use one.
-
-### 5. Install the stack
+### 4. Install the stack
 
 On GitHub, in your copy of this repo: **Actions** -> **install-core-stack**
 -> **Run workflow**, and type the cluster's name, `k3s-local`. It installs the
@@ -343,11 +402,13 @@ Argo CD with the admin password, which it reads from the cluster's own secret
 store (the Secret `k3s-local-argocd-admin-secret` in `gom-local-secrets`), as
 it reads the GitHub App. No copy of either is kept on GitHub.
 
-### 6. Open it
+### 5. Open it
 
-The install run ends with these addresses in its summary: open the run on
-GitHub and scroll to **Addresses**. The table there is read from the cluster,
-so it lists what was installed, and an app of your own once it has a route.
+The install run has one summary, and it starts with these addresses: open the
+run on GitHub and look under **Addresses**. The table there is read from the
+cluster, so it lists what was installed, and an app of your own once it has a
+route. Under it, **What ran** has one line for each component, with its
+result and a link to its log, where that component's own details are.
 
 | What | Address |
 |---|---|
@@ -555,22 +616,39 @@ still warns, run `mkcert -install` and read what it prints; on Linux it needs
 `certutil`. Firefox on Windows needs the setting described under
 [The certificate](#the-certificate).
 
+**A job stops with "the cluster's settings say cloud ...".** The stack file
+and the runner disagree. A local cluster's stack file says
+`"cloud": "local"` and has no AWS, Azure or Google Cloud settings: compare
+yours with [`stacks/example-k3s.json`](../../stacks/example-k3s.json), commit
+and push.
+
+**`python3` "was not found" on Windows, though Python is installed.** Windows
+has a `python3` that only opens the Microsoft Store. The setup finds the
+Python that runs (`python` or `py`) and uses that; nothing needs changing.
+
+**`podman machine init` fails with `HCS_E_SERVICE_NOT_AVAILABLE`.** Windows'
+Virtual Machine Platform is not running. In PowerShell opened with **Run as
+administrator**: `wsl --install --no-distribution`, then restart the PC. The
+prerequisites script checks for this and does it for you.
+
 **`setup.sh` says a container or volume already exists.** Run the teardown
 first. The setup always starts from nothing.
 
 ## What is different from a real cluster
 
-- **The cloud is `aws` in name only.** The runner has `GOM_LOCAL_CLUSTER=true`,
-  so no workflow signs in to a cloud, and the charts are rendered with
-  `global.gom.local=true`.
+- **There is no cloud.** The stack file says `"cloud": "local"` and the
+  runner has `GOM_LOCAL_CLUSTER=true`; the workflows check that the two
+  agree. No workflow signs in to a cloud, and the charts are rendered for
+  `local`: no load balancer annotations, no cloud identity, no cloud secret
+  store.
 - **Secrets** come from the namespace `gom-local-secrets` through the
   External Secrets Operator's Kubernetes provider, where a real cluster reads
   Secrets Manager, Key Vault or Secret Manager.
 - **DNS:** external-dns runs with its in-memory provider and writes no
   records.
-- **Not installed:** the AWS load balancer controller and the GitHub Actions
-  runner controller (ARC). The cluster autoscaler is installed with no
-  replicas.
+- **Not installed:** what belongs to one cloud (the AWS load balancer
+  controller, the cluster autoscaler, the node pool operators) and the GitHub
+  Actions runner controller (ARC).
 - **Sizes:** the Elastic stack uses small local sizes (one master and two
   data nodes, 2 GB and 5 GB disks). k3s's local storage does not enforce a
   disk's size.

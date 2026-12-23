@@ -74,7 +74,7 @@ on:
         type: string
         required: true
       cloud:
-        description: aws | azure | gcp
+        description: aws | azure | gcp | local
         type: string
         required: true
       environment:
@@ -308,6 +308,13 @@ jobs:
           path="$dir/overlays/${{ inputs.environment }}"
           echo "APP_DIR=$dir" >> "$GITHUB_ENV"
           echo "APP_PATH=$path" >> "$GITHUB_ENV"
+          # In the whole-stack install (install-core-stack) the run has one
+          # summary, the addresses and a line per job (addresses.yml), so
+          # this goes to the job's log, which that line links to. Run on its
+          # own, a component writes its summary as usual.
+          summary="$GITHUB_STEP_SUMMARY"
+          [ "$GITHUB_WORKFLOW" = install-core-stack ] && summary=/dev/stdout
+          echo "SUMMARY_FILE=$summary" >> "$GITHUB_ENV"
           {
             echo "### ${{ inputs.component }} on ${{ inputs.cluster }} (${{ inputs.cloud }}, ${{ inputs.environment }})"
             echo ""
@@ -316,7 +323,7 @@ jobs:
             echo "| Component | \`${{ inputs.core_stack_repo }}@${{ inputs.core_stack_ref }}\` components/${{ inputs.component }} |"
             echo "| CD folder | \`${{ inputs.cd_repo }}\` $dir |"
             echo "| Requested by | ${{ inputs.requested_by }} ${{ inputs.request_id }} |"
-          } >> "$GITHUB_STEP_SUMMARY"
+          } >> "$summary"
 
       - name: Check out the core stack
         uses: actions/checkout@v7
@@ -617,7 +624,7 @@ jobs:
             else
               echo "**Failed.** See the step logs; Argo CD's own report is in *Sync and wait*."
             fi
-          } >> "$GITHUB_STEP_SUMMARY"
+          } >> "${SUMMARY_FILE:-$GITHUB_STEP_SUMMARY}"
 
       # The local cluster's token is handed back when the job ends, as the
       # App token action does with its own.

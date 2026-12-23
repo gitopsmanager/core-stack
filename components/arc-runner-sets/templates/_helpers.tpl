@@ -16,12 +16,12 @@ prefix as global-arc-<secret name>; the agent reads it from there
 {{- define "gom-arc.githubAppRemoteKey" -}}
 {{- if .Values.githubAppSecret.remoteKey -}}
 {{- .Values.githubAppSecret.remoteKey -}}
-{{- else if and (eq .Values.global.gom.cloud "aws") (not .Values.global.gom.local) -}}
+{{- else if eq .Values.global.gom.cloud "aws" -}}
 /EKSManager/global-arc-{{ include "gom-arc.githubAppSecretName" . }}
-{{- else if or .Values.global.gom.local (has .Values.global.gom.cloud (list "azure" "gcp")) -}}
+{{- else if has .Values.global.gom.cloud (list "azure" "gcp" "local") -}}
 global-arc-{{ include "gom-arc.githubAppSecretName" . }}
 {{- else -}}
-{{- fail "global.gom.cloud must be aws, azure or gcp" -}}
+{{- fail "global.gom.cloud must be aws, azure, gcp or local" -}}
 {{- end -}}
 {{- end -}}
 
@@ -32,11 +32,11 @@ names one. The same key Traefik reads.
 {{- define "gom-arc.zoneCaRemoteKey" -}}
 {{- if .Values.zoneCa.remoteKey -}}
 {{- .Values.zoneCa.remoteKey -}}
-{{- else if and (eq .Values.global.gom.cloud "aws") (not .Values.global.gom.local) -}}
+{{- else if eq .Values.global.gom.cloud "aws" -}}
 /EKSManagerZones/{{ required "global.gom.zonePrefix is required" .Values.global.gom.zonePrefix }}-dns-zone-certs
-{{- else if or .Values.global.gom.local (has .Values.global.gom.cloud (list "azure" "gcp")) -}}
+{{- else if has .Values.global.gom.cloud (list "azure" "gcp" "local") -}}
 {{ required "global.gom.zonePrefix is required" .Values.global.gom.zonePrefix }}-dns-zone-certs
 {{- else -}}
-{{- fail "global.gom.cloud must be aws, azure or gcp" -}}
+{{- fail "global.gom.cloud must be aws, azure, gcp or local" -}}
 {{- end -}}
 {{- end -}}

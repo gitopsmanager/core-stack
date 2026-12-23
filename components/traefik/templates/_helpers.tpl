@@ -6,12 +6,12 @@ names one. Same names the agent and the Let's Encrypt pipelines use.
 {{- define "gom-traefik.zoneCertRemoteKey" -}}
 {{- if .Values.zoneCert.remoteKey -}}
 {{- .Values.zoneCert.remoteKey -}}
-{{- else if and (eq .Values.global.gom.cloud "aws") (not .Values.global.gom.local) -}}
+{{- else if eq .Values.global.gom.cloud "aws" -}}
 /EKSManagerZones/{{ required "global.gom.zonePrefix is required" .Values.global.gom.zonePrefix }}-dns-zone-certs
-{{- else if or .Values.global.gom.local (has .Values.global.gom.cloud (list "azure" "gcp")) -}}
+{{- else if has .Values.global.gom.cloud (list "azure" "gcp" "local") -}}
 {{ required "global.gom.zonePrefix is required" .Values.global.gom.zonePrefix }}-dns-zone-certs
 {{- else -}}
-{{- fail "global.gom.cloud must be aws, azure or gcp" -}}
+{{- fail "global.gom.cloud must be aws, azure, gcp or local" -}}
 {{- end -}}
 {{- end -}}
 

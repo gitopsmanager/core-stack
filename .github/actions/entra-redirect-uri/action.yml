@@ -22,7 +22,7 @@ inputs:
     description: read | register
     required: true
   cloud:
-    description: aws | azure | gcp
+    description: aws | azure | gcp | local
     required: true
   secrets_region:
     description: AWS, read. Region of the shared services Secrets Manager holding /EKSManagerBootstrap/headlamp-patch-url.

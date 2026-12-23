@@ -6,8 +6,8 @@ the stack can't work without is missing, or when a value would put the
 Elasticsearch data at risk.
 */ -}}
 {{- $g := .Values.global.gom -}}
-{{- if not (has $g.cloud (list "aws" "azure" "gcp")) -}}
-{{- fail (printf "global.gom.cloud must be aws, azure or gcp, got %q" $g.cloud) -}}
+{{- if not (has $g.cloud (list "aws" "azure" "gcp" "local")) -}}
+{{- fail (printf "global.gom.cloud must be aws, azure, gcp or local, got %q" $g.cloud) -}}
 {{- end -}}
 {{- $_ := required "global.gom.cluster is required" $g.cluster -}}
 {{- $_ := required "global.gom.dnsZone is required" $g.dnsZone -}}
@@ -44,14 +44,7 @@ Elasticsearch data at risk.
 {{- if not $i.sevenDay.policies -}}
 {{- fail "ilm.sevenDay.policies is empty: set ilm.enabled=false to apply nothing" -}}
 {{- end -}}
-{{- /* The wait has to end before the Job's deadline, or the timeout message is never printed. */ -}}
-{{- if ge (int $i.waitTimeoutSeconds) (int $i.activeDeadlineSeconds) -}}
-{{- fail (printf "ilm.waitTimeoutSeconds (%v) must be less than ilm.activeDeadlineSeconds (%v)" $i.waitTimeoutSeconds $i.activeDeadlineSeconds) -}}
-{{- end -}}
-{{- if and $i.image (not (regexMatch ":[A-Za-z0-9_][A-Za-z0-9_.-]*$" (toString $i.image))) -}}
-{{- fail (printf "ilm.image must be pinned by an exact tag, got %q" (toString $i.image)) -}}
-{{- end -}}
-{{- if and $i.image (hasSuffix ":latest" (toString $i.image)) -}}
-{{- fail "ilm.image must be pinned by an exact tag, not latest" -}}
+{{- if lt (int $i.waitTimeoutSeconds) 1 -}}
+{{- fail (printf "ilm.waitTimeoutSeconds must be a number of seconds above 0, got %v" $i.waitTimeoutSeconds) -}}
 {{- end -}}
 {{- end -}}

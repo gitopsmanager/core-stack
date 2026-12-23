@@ -19,8 +19,9 @@
 # CORE_STACK_RUNNER (runs_on, when the stack file doesn't give it).
 # Secret: CD_APP_PRIVATE_KEY, or the secret the stack file names in
 # cd_app_key_secret, for a cluster whose CD repo is written as another App.
-# A local test cluster (examples/k3s) needs neither: on its runner the App is
-# read from the cluster's own secret store, and a key passed here is not used.
+# A local test cluster (examples/k3s; its stack file says cloud "local") needs
+# neither: on its runner the App is read from the cluster's own secret store,
+# and a key passed here is not used.
 #
 # Last, and only when the stack file says install_example_app: the example app
 # (github.com/gitopsmanager/python-hello) is built and deployed through Argo CD,
@@ -29,8 +30,9 @@
 # repository secret the stack file names in argocd_password_secret (default
 # ARGOCD_PASSWORD), the password of the account in argocd_username.
 #
-# The run ends with the addresses the cluster serves, as a table in its summary
-# (addresses.yml).
+# The run has one summary, written last (addresses.yml): the addresses the
+# cluster serves, then a line per job with its result and a link to its log.
+# A component's own details are in its job's log.
 name: install-core-stack
 
 run-name: "Install the core stack on ${{ inputs.cluster }} -- ${{ inputs.requested_by || github.actor }}"
@@ -236,12 +238,16 @@ jobs:
       ARGOCD_USERNAME: ${{ fromJSON(needs.resolve.outputs.config).argocd_username }}
       ARGOCD_PASSWORD: ${{ secrets[fromJSON(needs.resolve.outputs.config).argocd_password_secret] }}
 
-  # The addresses the cluster now serves, at the foot of the run's summary.
-  # Also after a failed install, for what did install; not when the settings
-  # themselves could not be read.
+  # The run's summary: the addresses the cluster now serves, then every job
+  # with its result and a link to its log. Also after a failed install, for
+  # what did install; not when the settings themselves could not be read.
   addresses:
     needs: [resolve, install, example-app]
     if: ${{ !cancelled() && needs.resolve.result == 'success' }}
+    permissions:
+      contents: read
+      id-token: write
+      actions: read
     uses: ./.github/workflows/addresses.yml
     with:
       runs_on: ${{ fromJSON(needs.resolve.outputs.config).runs_on }}

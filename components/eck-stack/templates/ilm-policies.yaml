@@ -1,24 +1,17 @@
 # Copyright (c) 2026 GitOps Manager, S.L.
 # SPDX-License-Identifier: Apache-2.0
 {{- /*
-The ILM policies and component templates, applied through the Elasticsearch
-API after every sync. This replaces the agent's own call,
-kubeapi.set_seven_day_ilm_policy, which ran after it applied the stack:
-without it Elasticsearch keeps every log and metric forever and the data
-volumes fill.
+The ILM policies and component templates, as a ConfigMap: what
+eck-stack.yml's last step (components/eck-stack/apply-ilm.py) sends to the
+Elasticsearch API once the stack is synced and healthy. This is the agent's
+own call, kubeapi.set_seven_day_ilm_policy, which ran after it applied the
+stack: without it Elasticsearch keeps every log and metric forever and the
+data volumes fill.
 
-The request bodies are the agent's, in the ConfigMap below; "requests" lists
-what to PUT where, in the agent's order. The Job waits for the cluster to
-answer green or yellow, PUTs each one and fails, with Elasticsearch's answer,
-on anything but a 2xx. Each is a PUT, so running it on every sync is safe.
-
-The Job is a hook (PostSync in Argo CD, post-install/post-upgrade in plain
-Helm): it is never part of the Application's tracked state, and the previous
-run is deleted when the next one is created. The ConfigMap is an ordinary
-object, so it is in place before the hook starts.
-
-Credentials and CA are ECK's own Secrets, read where they are: nothing
-secret is rendered.
+The request bodies are the agent's; "requests" lists what to PUT where, in
+the agent's order. Nothing here runs on the cluster: the ConfigMap only
+carries the values, the client's and the cluster's own files included, to
+the step.
 */}}
 {{- if .Values.ilm.enabled }}
 {{- $es := .Values.names.elasticsearch }}
@@ -30,6 +23,10 @@ metadata:
   name: eck-ilm-policies
   namespace: {{ .Release.Namespace }}
 data:
+  # The Elasticsearch cluster the requests go to, and how long the step waits
+  # for it to answer green or yellow.
+  elasticsearch: {{ $es | quote }}
+  waitTimeoutSeconds: {{ .Values.ilm.waitTimeoutSeconds | quote }}
   # <path> <file>, one request per line, sent in this order.
   requests: |
     {{- range $sd.policies }}
@@ -124,135 +121,4 @@ data:
       },
       "_meta": {"description": "APM error logs: custom ILM policy"}
     }
-  # POSIX sh and curl only: the Elasticsearch image has both.
-  apply.sh: |
-    set -eu
-    es="https://{{ $es }}-es-http.{{ .Release.Namespace }}.svc:9200"
-    # The password goes to curl on stdin (-K -), never on its command line.
-    # ECK's generated passwords are alphanumeric, so no quoting is needed.
-    es_curl() {
-      rm -f /tmp/body
-      printf 'user = "elastic:%s"\n' "$ELASTIC_PASSWORD" |
-        curl -K - -sS --cacert /es-ca/ca.crt --connect-timeout 10 --max-time 60 \
-          -o /tmp/body -w '%{http_code}' "$@"
-    }
-
-    echo "Waiting up to ${WAIT_TIMEOUT}s for $es to report green or yellow"
-    deadline=$(( $(date +%s) + WAIT_TIMEOUT ))
-    while :; do
-      code=$(es_curl "$es/_cluster/health?wait_for_status=yellow&timeout=10s") || code=000
-      if [ "$code" = 200 ]; then
-        case "$(cat /tmp/body)" in
-          *'"status":"green"'*|*'"status":"yellow"'*)
-            echo "Elasticsearch is up: $(cat /tmp/body)"
-            break ;;
-        esac
-      fi
-      if [ "$(date +%s)" -ge "$deadline" ]; then
-        echo "ERROR: Elasticsearch at $es was not green or yellow within ${WAIT_TIMEOUT}s." >&2
-        echo "Last answer: HTTP $code $(cat /tmp/body 2>/dev/null || true)" >&2
-        echo "No ILM policy or template was applied; logs are kept until this succeeds." >&2
-        exit 1
-      fi
-      sleep 10
-    done
-
-    failed=0
-    while read -r path file; do
-      [ -n "$path" ] || continue
-      # A dropped connection or a busy cluster is retried; a PUT lands the
-      # same way twice. Anything else is Elasticsearch refusing the body.
-      for attempt in 1 2 3; do
-        code=$(es_curl -X PUT -H 'Content-Type: application/json' \
-          --data-binary "@/requests/$file" "$es$path") || code=000
-        case "$code" in 000|429|502|503|504) ;; *) break ;; esac
-        echo "PUT $path: HTTP $code, retrying ($attempt)"
-        sleep $(( attempt * 5 ))
-      done
-      case "$code" in
-        2??) echo "PUT $path: HTTP $code $(cat /tmp/body)" ;;
-        *)   echo "ERROR: PUT $path failed: HTTP $code $(cat /tmp/body 2>/dev/null || true)" >&2
-             failed=1 ;;
-      esac
-    done < /requests/requests
-    [ "$failed" = 0 ] || { echo "ERROR: one or more ILM requests failed" >&2; exit 1; }
-    echo "ILM policies and component templates applied."
----
-apiVersion: batch/v1
-kind: Job
-metadata:
-  name: eck-ilm-policies
-  namespace: {{ .Release.Namespace }}
-  annotations:
-    argocd.argoproj.io/hook: PostSync
-    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
-    # The same, for a plain helm install or upgrade. Argo CD reads its own
-    # annotations above and ignores these.
-    helm.sh/hook: post-install,post-upgrade
-    helm.sh/hook-delete-policy: before-hook-creation
-spec:
-  backoffLimit: {{ .Values.ilm.backoffLimit }}
-  activeDeadlineSeconds: {{ .Values.ilm.activeDeadlineSeconds }}
-  ttlSecondsAfterFinished: {{ .Values.ilm.ttlSecondsAfterFinished }}
-  template:
-    metadata:
-      labels:
-        app: eck-ilm-policies
-    spec:
-      restartPolicy: Never
-      # It talks to Elasticsearch only, never to the Kubernetes API.
-      automountServiceAccountToken: false
-      affinity:
-        {{- include "gom-eck.skuAffinity" . | nindent 8 }}
-      tolerations:
-        {{- include "gom-eck.skuTolerations" . | nindent 8 }}
-      securityContext:
-        # The Elasticsearch image's own user (USER 1000:0).
-        runAsNonRoot: true
-        runAsUser: 1000
-        runAsGroup: 0
-        seccompProfile:
-          type: RuntimeDefault
-      containers:
-        - name: apply
-          image: {{ .Values.ilm.image | default (printf "docker.elastic.co/elasticsearch/elasticsearch:%s" (toString .Values.stackVersion)) }}
-          imagePullPolicy: IfNotPresent
-          command: ["/bin/sh", "/requests/apply.sh"]
-          env:
-            - name: WAIT_TIMEOUT
-              value: {{ .Values.ilm.waitTimeoutSeconds | quote }}
-            - name: ELASTIC_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $es }}-es-elastic-user
-                  key: elastic
-          resources:
-            {{- toYaml .Values.ilm.resources | nindent 12 }}
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
-          volumeMounts:
-            - name: requests
-              mountPath: /requests
-              readOnly: true
-            - name: es-ca
-              mountPath: /es-ca
-              readOnly: true
-            - name: tmp
-              mountPath: /tmp
-      volumes:
-        - name: requests
-          configMap:
-            name: eck-ilm-policies
-        - name: es-ca
-          secret:
-            secretName: {{ $es }}-es-http-certs-public
-            items:
-              - key: ca.crt
-                path: ca.crt
-        - name: tmp
-          emptyDir:
-            sizeLimit: 16Mi
 {{- end }}

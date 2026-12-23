@@ -17,11 +17,10 @@
 # Set by the workflow on every render.
 global:
   gom:
-    cloud: ""        # aws | azure | gcp
-    # A local test cluster (k3s; examples/k3s). Set by the render on a runner
-    # with GOM_LOCAL_CLUSTER=true, never by hand: the store then reads
-    # localStore.namespace of the same cluster, and no cloud value is needed.
-    local: false
+    # aws | azure | gcp, or local on a local test cluster (k3s; examples/k3s):
+    # the store then reads localStore.namespace of the same cluster, and no
+    # cloud value below is needed.
+    cloud: ""
     aws:
       # The region the agent's secrets live in: the shared services region
       # (SSM /EKSManager/config/shared-services-region), NOT the cluster's.
@@ -71,7 +70,7 @@ clusterSecretStore:
   enabled: true
   name: cloud-secret-store
 
-# A local test cluster only (global.gom.local): the namespace whose Secrets
+# A local test cluster only (global.gom.cloud local): the namespace whose Secrets
 # stand in for the cloud secret store. It must exist before the install; this
 # chart only grants the operator read access to it.
 localStore:

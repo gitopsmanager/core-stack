@@ -19,12 +19,20 @@ repository, so for a password the table gives the command that fetches it.
 A cluster that cannot be read is not an error here: the summary says so and
 the exit code is 0, since this runs last and must not fail an install that
 worked.
+
+With --jobs, a second table follows: every job of this run, its result and a
+link to its log. The addresses come first, so the one thing a person wants
+from an install is at the top of the run's page, and each component is one
+click away. Read from GitHub with the run's own token (GH_TOKEN; it needs
+actions: read). When it cannot be read the summary says so, and nothing fails.
 """
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
+import urllib.request
 
 # route name -> (what to call it, path to open, how to sign in). By the name of
 # the route alone: the namespace is a setting and differs between clusters.
@@ -164,20 +172,93 @@ def read_cluster():
     return routes, ingresses, secrets, problems
 
 
+RESULT = {"success": "ok", "failure": "**failed**", "cancelled": "cancelled",
+          "timed_out": "**timed out**", "skipped": "skipped"}
+
+
+def job_label(name):
+    """'install / traefik / traefik' -> 'traefik': the caller's job names are
+    dropped where they only repeat, so a row reads as the component."""
+    parts = [p.strip() for p in name.split(" / ") if p.strip()]
+    if len(parts) > 1 and parts[0] == "install":
+        parts = parts[1:]
+    out = []
+    for part in parts:
+        if not out or out[-1] != part:
+            out.append(part)
+    return " / ".join(out)
+
+
+def jobs_markdown(jobs, own_job=""):
+    """The run's jobs as a table. Jobs that were skipped (another cloud's, or
+    switched off) are counted, not listed; this job itself is left out."""
+    lines = ["", "## What ran", ""]
+    listed, skipped = [], 0
+    for job in jobs:
+        name = job.get("name") or ""
+        if own_job and name.split(" / ")[-1].strip() == own_job:
+            continue
+        result = job.get("conclusion") or job.get("status") or ""
+        if result == "skipped":
+            skipped += 1
+            continue
+        listed.append((job_label(name), RESULT.get(result, result.replace("_", " ")), job.get("html_url") or ""))
+    if not listed:
+        lines.append("No jobs to list.")
+        return "\n".join(lines) + "\n"
+    lines += ["| Job | Result | Log |", "|---|---|---|"]
+    for label, result, url in listed:
+        lines.append(f"| {label} | {result} | {'[open](' + url + ')' if url else '-'} |")
+    if skipped:
+        lines += ["", f"Skipped, and not listed: {skipped} (for another cloud, or switched off in the stack file)."]
+    return "\n".join(lines) + "\n"
+
+
+def read_jobs():
+    """Every job of this run's attempt, from GitHub's API, in the order it gives."""
+    api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+    repo, run = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_RUN_ID"]
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+    if not token:
+        raise RuntimeError("no token was given (GH_TOKEN)")
+    jobs, page = [], 1
+    while page <= 10:
+        req = urllib.request.Request(
+            f"{api}/repos/{repo}/actions/runs/{run}/attempts/{attempt}/jobs?per_page=100&page={page}",
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+                     "X-GitHub-Api-Version": "2022-11-28"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            got = json.load(r).get("jobs") or []
+        jobs += got
+        if len(got) < 100:
+            break
+        page += 1
+    return jobs
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cluster", required=True)
+    ap.add_argument("--jobs", action="store_true", help="add the run's jobs, with a link to each one's log")
+    ap.add_argument("--own-job", default="Addresses", help="this job's own name, left out of the jobs table")
     args = ap.parse_args()
     try:
         routes, ingresses, secrets, problems = read_cluster()
     except Exception as e:  # kubectl missing, a timeout: still not a failed install
         print(f"## Addresses on {args.cluster}\n\nThe cluster could not be read: {e}")
-        return 0
-    found = drop_short_names(collect(routes, ingresses), args.cluster)
-    table, notes = rows(found, args.cluster, secrets)
-    sys.stdout.write(markdown(args.cluster, table, notes))
-    for p in problems:
-        print(f"\nNot read: {p}")
+        routes = None
+    if routes is not None:
+        found = drop_short_names(collect(routes, ingresses), args.cluster)
+        table, notes = rows(found, args.cluster, secrets)
+        sys.stdout.write(markdown(args.cluster, table, notes))
+        for p in problems:
+            print(f"\nNot read: {p}")
+    if args.jobs:
+        try:
+            sys.stdout.write(jobs_markdown(read_jobs(), args.own_job))
+        except Exception as e:  # no permission, no network: still not a failed install
+            print(f"\n## What ran\n\nThe run's jobs could not be read from GitHub: {e}")
     return 0
 
 

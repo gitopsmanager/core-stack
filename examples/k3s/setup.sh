@@ -21,7 +21,8 @@
 #      (create-app.py; two clicks in your browser).
 #   4. Makes the two Entra applications Headlamp signs in with (the identity
 #      bootstrap's create-headlamp-app.sh), then restarts k3s so its API
-#      server accepts their tokens. Skipped with --skip-headlamp.
+#      server accepts their tokens. Only when the stack file installs
+#      Headlamp: "install_headlamp": false there skips this.
 #   5. Makes a certificate for *.<zone> with mkcert and stores it. mkcert
 #      signs it with a certificate authority of its own on this PC, and adds
 #      that authority to the PC's trusted list so browsers do not warn.
@@ -71,6 +72,11 @@ RENEW_HEADLAMP="false"
 # Always on: the image cache is part of the example, not an option.
 IMAGE_CACHE="true"
 IDENTITY_BOOTSTRAP=""
+# The identity bootstrap's commit this release was tested with. The one script
+# Headlamp sign-in needs is downloaded at exactly this commit when no checkout
+# of that repo is beside this one.
+IDENTITY_BOOTSTRAP_REPO="gitopsmanager/gitopsmanager-identity-bootstrap"
+IDENTITY_BOOTSTRAP_REF="60e2a1e8b02500e1e1cb8607b170b14e9d59494c"
 APP_SECRET_FILE=""
 WORK_DIR="${GOM_K3S_WORK_DIR:-$HOME/.gom-k3s}"
 # The k3s of this release. The release build reads the version from
@@ -104,10 +110,12 @@ and shown before anything is made:
                       GitHub cannot be asked.
   --yes               Do not ask to confirm the repos.
 
-  --skip-headlamp     Do not make the Entra applications and do not set up
-                      sign-in on the cluster. Use it when you have no Entra
-                      tenant. Set "install_headlamp": false in the cluster's
-                      stack file as well, or Headlamp's install fails.
+Headlamp follows the stack file. With "install_headlamp": true (or not set)
+the setup makes two Entra applications for its sign-in, and needs the Azure
+CLI signed in to an Entra tenant you administer. Without such a tenant, set
+"install_headlamp": false in the stack file, commit and push: the setup then
+asks nothing of Azure.
+
   --renew-headlamp    The Entra applications already exist and their client
                       secrets are not in this cluster (a cluster made again
                       after a teardown): mint new ones. This stops Headlamp
@@ -116,7 +124,9 @@ and shown before anything is made:
   --identity-bootstrap <path>
                       create-headlamp-app.sh from a checkout of
                       gitopsmanager/gitopsmanager-identity-bootstrap. Default:
-                      that repo checked out next to this one.
+                      that repo checked out next to this one; when it is not
+                      there, the one script is downloaded from GitHub at the
+                      commit this release was tested with.
   --app-secret-file <file>
                       Use a GitHub App you already made: the file teardown.sh
                       --save-app-secret wrote. No App is created and nothing is
@@ -145,8 +155,8 @@ and shown before anything is made:
   -h, --help          This text.
 
 Needs: git, podman (a rootful machine), kubectl, helm, terraform 1.11 or newer,
-python3, mkcert, and, unless --skip-headlamp, the Azure CLI signed in to the
-tenant the Entra applications go in. Creating the GitHub App also needs
+Python 3.11 or newer, mkcert, and, when the stack file installs Headlamp, the
+Azure CLI signed in to the tenant the Entra applications go in. Creating the GitHub App also needs
 openssl, which create-app.py finds beside git. No GitHub sign-in is needed.
 USAGE
 }
@@ -165,7 +175,6 @@ while [[ $# -gt 0 ]]; do
     --org)                need_value "$1" "${2:-}"; ORG="$2"; shift 2 ;;
     --personal)           PERSONAL="true"; shift ;;
     --yes)                ASSUME_YES="true"; shift ;;
-    --skip-headlamp)      SKIP_HEADLAMP="true"; shift ;;
     --renew-headlamp)     RENEW_HEADLAMP="true"; shift ;;
     --no-trust)           NO_TRUST="true"; shift ;;
     --image-cache)        IMAGE_CACHE="true"; shift ;;
@@ -214,8 +223,15 @@ AUTHN_CONFIG_PATH="/var/lib/rancher/k3s/server/gom-authentication.yaml"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 TF_DIR="$SCRIPT_DIR/terraform"
+# Where create-headlamp-app.sh is taken from, in this order: the path given,
+# a checkout of the identity bootstrap beside this repo, a download (section 1).
+IDENTITY_BOOTSTRAP_DOWNLOAD="false"
 if [[ -z "$IDENTITY_BOOTSTRAP" ]]; then
   IDENTITY_BOOTSTRAP="$REPO_ROOT/../gitopsmanager-identity-bootstrap/entra/headlamp-oidc/create-headlamp-app.sh"
+  if [[ ! -f "$IDENTITY_BOOTSTRAP" ]]; then
+    IDENTITY_BOOTSTRAP="$WORK_DIR/identity-bootstrap/$IDENTITY_BOOTSTRAP_REF/create-headlamp-app.sh"
+    IDENTITY_BOOTSTRAP_DOWNLOAD="true"
+  fi
 fi
 
 # Git Bash on Windows rewrites arguments that look like Unix paths before a
@@ -246,9 +262,40 @@ K3S_EXISTS="false"
 add_problem() { PROBLEMS="${PROBLEMS}${PROBLEMS:+
 }  - $1"; }
 
-for tool in git python3; do
-  command -v "$tool" >/dev/null 2>&1 || error "$tool was not found on the PATH."
-done
+command -v git >/dev/null 2>&1 || error "git was not found on the PATH."
+
+# Python: one that RUNS, 3.11 or newer. Being on the PATH is not enough: on
+# Windows "python3" is often a stub that only opens the Microsoft Store, while
+# the Python that was installed is called "python" or "py". The first that
+# works is used, and when its name is not python3 a small python3 that starts
+# it is put first on the PATH, for this script and the ones it runs.
+python_works() {
+  "$@" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1
+}
+PYTHON_FOUND=""
+if python_works python3; then
+  PYTHON_FOUND="python3"
+else
+  for candidate in "python" "py -3"; do
+    # shellcheck disable=SC2086
+    if python_works $candidate; then
+      PYTHON_FOUND="$candidate"
+      mkdir -p "$WORK_DIR/bin"
+      printf '#!/usr/bin/env bash\nexec %s "$@"\n' "$candidate" > "$WORK_DIR/bin/python3"
+      chmod +x "$WORK_DIR/bin/python3"
+      export PATH="$WORK_DIR/bin:$PATH"
+      hash -r
+      break
+    fi
+  done
+fi
+if [[ -z "$PYTHON_FOUND" ]] || ! python_works python3; then
+  error "No working Python 3.11 or newer was found. Tried: python3, python, py -3.
+       On Windows a python3 that only opens the Microsoft Store does not count.
+       Install Python (the prerequisites script does it), open a new window and
+       run this again."
+fi
+[[ "$PYTHON_FOUND" == "python3" ]] || echo "  Python            '$PYTHON_FOUND' (python3 on this PC does not run; $WORK_DIR/bin/python3 starts it)"
 
 # The core-stack repo: where this clone came from. Both forms of a GitHub
 # address are read, https://github.com/owner/name and git@github.com:owner/name.
@@ -281,11 +328,30 @@ except Exception as e: sys.exit("cannot read it: %s" % e)
 print(v if isinstance(v,str) else "")' "$(native_path "$STACK_FILE")" 2>/dev/null) \
     || add_problem "stacks/$CLUSTER.json is not valid JSON."
 fi
+# Two more things the stack file says. Its cloud: a local cluster has none,
+# and the install refuses a stack file that names one on this runner. And
+# whether Headlamp is installed: when not, nothing here asks Azure anything.
+if [[ -f "$STACK_FILE" ]]; then
+  stack_value() {
+    python3 -c 'import json,sys
+try: v=json.load(open(sys.argv[1],encoding="utf-8")).get(sys.argv[2])
+except Exception: sys.exit(0)
+print("" if v is None else (str(v).lower() if isinstance(v,bool) else v))' "$(native_path "$STACK_FILE")" "$1" 2>/dev/null || true
+  }
+  STACK_CLOUD=$(stack_value cloud)
+  if [[ "$STACK_CLOUD" != "local" ]]; then
+    add_problem "stacks/$CLUSTER.json has \"cloud\": \"$STACK_CLOUD\". A local cluster has no cloud: its stack file says \"cloud\": \"local\", and has no AWS, Azure or Google Cloud settings (see stacks/example-k3s.json). Change it, commit and push."
+  fi
+  if [[ "$(stack_value install_headlamp)" == "false" ]]; then
+    SKIP_HEADLAMP="true"
+  fi
+fi
+
 CD_FROM="--cd-repo"
 if [[ -n "$STACK_CD_REPO" ]]; then
   shopt -s nocasematch
-  if [[ "$STACK_CD_REPO" == "client/client-cd" ]]; then
-    add_problem "stacks/$CLUSTER.json still has the example's \"cd_repo\": \"client/client-cd\". Set it to your CD repo, commit and push."
+  if [[ "$STACK_CD_REPO" == *"<"* || "$STACK_CD_REPO" == "client/client-cd" ]]; then
+    add_problem "stacks/$CLUSTER.json still has the example's \"cd_repo\": \"$STACK_CD_REPO\". Set it to your CD repo, commit and push."
   elif [[ -n "$CD_REPO" && "$CD_REPO" != "$STACK_CD_REPO" ]]; then
     add_problem "--cd-repo is $CD_REPO, and stacks/$CLUSTER.json has \"cd_repo\": \"$STACK_CD_REPO\". The install reads the stack file: make the two the same, or leave --cd-repo out."
   elif [[ ! "$STACK_CD_REPO" =~ $REPO_RE ]]; then
@@ -366,7 +432,6 @@ info "Checks"
 # openssl is not in this list: only create-app.py uses it, and it looks
 # beside git as well as on the PATH and says so itself when it finds none.
 TOOLS="git podman kubectl helm terraform python3 mkcert"
-[[ "$SKIP_HEADLAMP" == "true" ]] || TOOLS="$TOOLS az"
 for tool in $TOOLS; do
   command -v "$tool" >/dev/null 2>&1 || add_problem "$tool was not found on the PATH."
 done
@@ -451,9 +516,6 @@ sys.exit(0 if v is True else 1)' "$(native_path "$REPO_ROOT/stacks/$CLUSTER.json
   if [[ "$IMAGE_CACHE" != "true" ]] && stack_wants install_example_app; then
     add_problem "stacks/$CLUSTER.json has \"install_example_app\": true, and that needs --image-cache: the example app's image is loaded into the registry $REGISTRY_CONTAINER. Run image-cache.sh fill and add --image-cache, or set it to false."
   fi
-  if [[ "$SKIP_HEADLAMP" == "true" ]] && stack_wants install_headlamp; then
-    warn "stacks/$CLUSTER.json has \"install_headlamp\": true, and this run has --skip-headlamp: Headlamp's install will fail unless the stack file, or the install's config, sets it to false."
-  fi
 fi
 
 # The image cache: running, on the cluster's network, and not empty.
@@ -495,19 +557,44 @@ if [[ -n "$APP_SECRET_FILE" && ! -s "$APP_SECRET_FILE" ]]; then
   add_problem "--app-secret-file $APP_SECRET_FILE is not there or is empty."
 fi
 
-if [[ "$SKIP_HEADLAMP" != "true" ]]; then
-  if [[ ! -f "$IDENTITY_BOOTSTRAP" ]]; then
-    add_problem "The identity bootstrap script was not found at $IDENTITY_BOOTSTRAP.
-      Check out gitopsmanager/gitopsmanager-identity-bootstrap and pass
-      --identity-bootstrap <path to entra/headlamp-oidc/create-headlamp-app.sh>,
-      or pass --skip-headlamp."
+if [[ "$SKIP_HEADLAMP" == "true" ]]; then
+  success "Headlamp: off in the stack file (\"install_headlamp\": false). Nothing is asked of Azure."
+else
+  # The one script Headlamp sign-in needs, from the identity bootstrap. With
+  # no checkout of that repo beside this one, it is downloaded: one file, at
+  # the commit this release was tested with, read from GitHub without a
+  # sign-in. Kept in the work folder, so a later run does not download again.
+  if [[ "$IDENTITY_BOOTSTRAP_DOWNLOAD" == "true" && ! -s "$IDENTITY_BOOTSTRAP" ]]; then
+    BOOTSTRAP_URL="https://raw.githubusercontent.com/$IDENTITY_BOOTSTRAP_REPO/$IDENTITY_BOOTSTRAP_REF/entra/headlamp-oidc/create-headlamp-app.sh"
+    mkdir -p "$(dirname "$IDENTITY_BOOTSTRAP")"
+    if python3 -c 'import sys,urllib.request
+r=urllib.request.Request(sys.argv[1],headers={"User-Agent":"core-stack-k3s-setup"})
+d=urllib.request.urlopen(r,timeout=60).read()
+if not d.startswith(b"#!"): sys.exit(1)
+open(sys.argv[2],"wb").write(d)' "$BOOTSTRAP_URL" "$(native_path "$IDENTITY_BOOTSTRAP")" 2>/dev/null; then
+      success "Downloaded create-headlamp-app.sh from $IDENTITY_BOOTSTRAP_REPO (commit ${IDENTITY_BOOTSTRAP_REF:0:7})."
+    else
+      rm -f "$IDENTITY_BOOTSTRAP"
+    fi
+  fi
+  if [[ ! -s "$IDENTITY_BOOTSTRAP" ]]; then
+    add_problem "The identity bootstrap's script for Headlamp sign-in could not be had: $IDENTITY_BOOTSTRAP
+      It is downloaded from https://github.com/$IDENTITY_BOOTSTRAP_REPO when this PC can reach GitHub.
+      Or check that repo out and pass --identity-bootstrap <path to entra/headlamp-oidc/create-headlamp-app.sh>.
+      Or, to go without Headlamp, set \"install_headlamp\": false in stacks/$CLUSTER.json, commit and push."
   elif ! grep -q -- '--kube-namespace' "$IDENTITY_BOOTSTRAP"; then
     add_problem "$IDENTITY_BOOTSTRAP is too old: it has no --kube-namespace option. Update that checkout."
   fi
-  if ! AZ_TENANT=$(az account show --query tenantId --output tsv 2>/dev/null) || [[ -z "$AZ_TENANT" ]]; then
-    add_problem "The Azure CLI is not signed in. The Entra applications for Headlamp go in your tenant:
-      az login --allow-no-subscriptions
-      (or pass --skip-headlamp)"
+  if ! command -v az >/dev/null 2>&1; then
+    add_problem "The stack file installs Headlamp, and the Azure CLI (az) was not found. Headlamp's sign-in is two applications in an Entra tenant you administer.
+      With such a tenant: install the Azure CLI, then  az login --allow-no-subscriptions
+      Without one: set \"install_headlamp\": false in stacks/$CLUSTER.json, commit and push."
+  elif ! AZ_TENANT=$(az account show --query tenantId --output tsv 2>/dev/null) || [[ -z "$AZ_TENANT" ]]; then
+    add_problem "The stack file installs Headlamp, and the Azure CLI is not signed in. Headlamp's sign-in is two applications in an Entra tenant you administer.
+      With such a tenant:  az login --allow-no-subscriptions
+        That sign-in is the Azure CLI's own, kept by it on this PC. This setup uses it to make
+        the two applications and nothing else; it can do in the tenant whatever your account can.
+      Without one: set \"install_headlamp\": false in stacks/$CLUSTER.json, commit and push."
   else
     success "Azure: tenant $AZ_TENANT."
   fi
@@ -655,8 +742,7 @@ fi
 # 4. HEADLAMP SIGN-IN
 # =============================================================================
 if [[ "$SKIP_HEADLAMP" == "true" ]]; then
-  info "Headlamp sign-in: skipped (--skip-headlamp)"
-  echo "       Set \"install_headlamp\": false in stacks/$CLUSTER.json."
+  info "Headlamp sign-in: not set up (the stack file has \"install_headlamp\": false)"
 else
   info "Entra applications for Headlamp"
   # Stand-alone: with no EKSMANAGER_* settings the bootstrap talks to no
@@ -826,8 +912,10 @@ fi
 # 7. THE RUNNER
 # =============================================================================
 info "Runner $RUNNER_NAME on $CORE_STACK_REPO"
-# GOM_LOCAL_CLUSTER is what tells the workflows this is a local test cluster:
-# no cloud sign-in, and the kubeconfig from the file named beside it.
+# GOM_LOCAL_CLUSTER marks this runner as a local test cluster's: no cloud
+# sign-in, and the kubeconfig from the file named beside it. The workflows
+# check it against the stack file, which says "cloud": "local", and stop when
+# the two disagree.
 # GOM_LOCAL_SECRETS_NAMESPACE names the secret store: the workflows read the
 # GitHub App's key from it (install-component.yml, and a deploy with
 # gitopsmanager/k8s-deploy), and a deploy reads Argo CD's admin password, so
@@ -1014,21 +1102,24 @@ else
   echo "               Set \"install_example_app\": false in the stack file."
 fi
 if [[ "$SKIP_HEADLAMP" == "true" ]]; then
-  echo " Headlamp:     skipped. Set \"install_headlamp\": false in the stack file."
+  echo " Headlamp:     off in the stack file (\"install_headlamp\": false)."
 else
   echo " Headlamp:     Entra application $OIDC_CLIENT_ID;"
   echo "               every user who signs in is a cluster admin."
 fi
 echo ""
 echo " Next:"
-echo "   1. Check stacks/$CLUSTER.json in $CORE_STACK_REPO: cd_app_client_id"
-echo "      must be the line create-app.py printed. Commit and push it."
-echo "   2. Install the stack. On GitHub, open"
+echo "   1. Install the stack. On GitHub, open"
 echo "        https://github.com/$CORE_STACK_REPO/actions/workflows/install-core-stack.yml"
 echo "      click \"Run workflow\", and give the cluster: $CLUSTER"
-echo "   3. When it has passed, open the run on GitHub: its summary ends with"
-echo "      every address the cluster serves (Addresses). Headlamp is at"
-echo "      https://$CLUSTER-headlamp-headlamp.$DNS_ZONE"
+echo "      It reads stacks/$CLUSTER.json as it is in $CORE_STACK_REPO: commit and"
+echo "      push any change to it first."
+echo "   2. When it has passed, open the run on GitHub: its summary starts with"
+echo "      every address the cluster serves (Addresses), then one line per"
+echo "      component with a link to its log."
+if [[ "$SKIP_HEADLAMP" != "true" ]]; then
+  echo "      Headlamp is at https://$CLUSTER-headlamp-headlamp.$DNS_ZONE"
+fi
 if [[ "$NO_TRUST" == "true" ]]; then
   echo "      The certificate's authority is not trusted on this PC (--no-trust),"
   echo "      so the browser warns once for each. To trust it: mkcert -install"

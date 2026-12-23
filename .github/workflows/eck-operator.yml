@@ -8,8 +8,10 @@
 # is committed.
 #
 # An operator version change also moves the CRDs, which a rollback cannot
-# undo; on a cluster with Elasticsearch data, upgrades go through the paid
-# upgrade plan (snapshot first, then approval), not a plain re-run of this.
+# undo, so this workflow never rolls back: when the sync or the health check
+# fails, what was committed stays and the run fails. On a cluster with
+# Elasticsearch data, upgrades go through the paid upgrade plan (snapshot
+# first, then approval), not a plain re-run of this.
 #
 # The admission webhook is on, as kmcore installs it. The operator writes its
 # certificate into the empty Secret elastic-webhook-server-cert and the CA into
@@ -34,7 +36,7 @@ on:
         type: string
         required: true
       cloud:
-        description: aws | azure | gcp
+        description: aws | azure | gcp | local
         type: string
         required: true
       environment:
@@ -114,10 +116,6 @@ on:
         type: string
         required: false
         default: ""
-      rollback_on_failure:
-        type: boolean
-        required: false
-        default: true
       render_only:
         description: Render, upload the folder as an artifact, and stop (install-component's render_only).
         type: boolean
@@ -189,7 +187,9 @@ jobs:
       cd_repo: ${{ inputs.cd_repo }}
       cd_branch: ${{ inputs.cd_branch }}
       cd_app_client_id: ${{ inputs.cd_app_client_id }}
-      rollback_on_failure: ${{ inputs.rollback_on_failure }}
+      # Never rolled back: a failed install or upgrade is left as it is and the
+      # run fails. The CRDs have already moved.
+      rollback_on_failure: false
       render_only: ${{ inputs.render_only }}
       client_ref: ${{ inputs.client_ref }}
       requested_by: ${{ inputs.requested_by }}

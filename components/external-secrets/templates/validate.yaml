@@ -6,13 +6,13 @@ the store needs is missing: a store pointing at the wrong region or an empty
 vault name fails every ExternalSecret on the cluster, quietly, one by one.
 */ -}}
 {{- $g := .Values.global.gom -}}
-{{- if not (has $g.cloud (list "aws" "azure" "gcp")) -}}
-{{- fail (printf "global.gom.cloud must be aws, azure or gcp, got %q" $g.cloud) -}}
+{{- if not (has $g.cloud (list "aws" "azure" "gcp" "local")) -}}
+{{- fail (printf "global.gom.cloud must be aws, azure, gcp or local, got %q" $g.cloud) -}}
 {{- end -}}
 {{- if ne .Release.Namespace "external-secrets" -}}
 {{- fail (printf "install into namespace external-secrets, not %q: the Pod Identity association, the IRSA trust and the federated credential name system:serviceaccount:external-secrets:%s" .Release.Namespace .Values.serviceAccount.name) -}}
 {{- end -}}
-{{- if $g.local -}}
+{{- if eq $g.cloud "local" -}}
 {{- /* A local test cluster: the store is a namespace of the cluster itself. */ -}}
 {{- $_ := required "localStore.namespace is required on a local test cluster: the namespace the store reads" .Values.localStore.namespace -}}
 {{- else -}}

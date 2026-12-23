@@ -7,7 +7,7 @@
   "aws_region": "eu-west-1",
   "dns_zone": "use-dev.client.example.com",
   "zone_prefix": "use-dev",
-  "cd_repo": "client/client-cd",
+  "cd_repo": "<your-org>/continuous-deployment",
   "cd_app_client_id": "Iv23liExampleClient0",
   "secrets_region": "eu-west-1",
   "secrets_role_arn": "arn:aws:iam::111122223333:role/EKSManagerAgentRole",

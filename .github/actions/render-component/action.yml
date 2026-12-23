@@ -30,7 +30,7 @@ inputs:
     description: Namespace the component installs into.
     required: true
   cloud:
-    description: aws | azure | gcp. Selects values-<cloud>.yaml and patches/patch-<cloud>.yaml.
+    description: aws | azure | gcp | local. Selects values-<cloud>.yaml and patches/patch-<cloud>.yaml.
     required: true
   environment:
     description: Environment, as in the env map. Selects the client's values.<environment>.yaml and patch.<environment>.yaml.

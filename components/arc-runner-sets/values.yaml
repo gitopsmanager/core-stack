@@ -208,7 +208,9 @@ deploy:
       serviceAccountName: arc-runner-set-gha-rs-no-permission
       containers:
         - name: runner
-          image: ghcr.io/actions/actions-runner:2.337.0
+          # Not pinned: GitHub stops giving jobs to a runner more than 30 days
+          # behind its newest release, so every new runner pod pulls :latest.
+          image: ghcr.io/actions/actions-runner:latest
           command: ["/home/runner/run.sh"]
           env:
             # The client's environment map, which deploy workflows read.

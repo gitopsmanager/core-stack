@@ -6,8 +6,8 @@ the cloud needs is missing. An external-dns with no owner id, no zone or no
 identity starts cleanly and then writes nothing, or writes to the wrong zone.
 */ -}}
 {{- $g := .Values.global.gom -}}
-{{- if not (has $g.cloud (list "aws" "azure" "gcp")) -}}
-{{- fail (printf "global.gom.cloud must be aws, azure or gcp, got %q" $g.cloud) -}}
+{{- if not (has $g.cloud (list "aws" "azure" "gcp" "local")) -}}
+{{- fail (printf "global.gom.cloud must be aws, azure, gcp or local, got %q" $g.cloud) -}}
 {{- end -}}
 {{- $_ := required "global.gom.cluster is required: it is the TXT owner id" $g.cluster -}}
 {{- $_ := required "global.gom.dnsZone is required: external-dns is scoped to the cluster's zone" $g.dnsZone -}}

@@ -6,21 +6,24 @@ metricbeat.yaml, with one change: the config is inline (spec.config) instead
 of a Secret referenced by spec.configRef. ECK merges either with the output
 settings in the same way.
 
-Replace=true: on a cluster the agent installed, spec.configRef was set by the
-agent's own server-side apply, and Argo CD's server-side apply cannot remove
-a field another manager owns, so the Beat would end up with both config and
-configRef, which ECK rejects. A replace sets the whole spec. ECK re-adds its
-own association annotations after each one.
+Replace=true (beatsReplace, on by default): on a cluster the agent installed,
+spec.configRef was set by the agent's own server-side apply, and Argo CD's
+server-side apply cannot remove a field another manager owns, so the Beat
+would end up with both config and configRef, which ECK rejects. A replace
+sets the whole spec. ECK re-adds its own association annotations after each
+one. beatsReplace false in a values file: no sync option, an ordinary apply.
 */}}
-{{- $syncOptions := "Replace=true" }}
+{{- $syncOptions := ternary "Replace=true" "" (.Values.beatsReplace | default false) }}
 # Filebeat on every node: container logs.
 apiVersion: beat.k8s.elastic.co/v1beta1
 kind: Beat
 metadata:
   name: {{ .Values.names.filebeat }}
   namespace: {{ .Release.Namespace }}
+  {{- if $syncOptions }}
   annotations:
     argocd.argoproj.io/sync-options: {{ $syncOptions }}
+  {{- end }}
 spec:
   type: filebeat
   version: {{ .Values.stackVersion }}
@@ -89,8 +92,10 @@ kind: Beat
 metadata:
   name: {{ .Values.names.filebeatHttp }}
   namespace: {{ .Release.Namespace }}
+  {{- if $syncOptions }}
   annotations:
     argocd.argoproj.io/sync-options: {{ $syncOptions }}
+  {{- end }}
 spec:
   type: filebeat
   version: {{ .Values.stackVersion }}
@@ -136,8 +141,10 @@ kind: Beat
 metadata:
   name: {{ .Values.names.metricbeat }}
   namespace: {{ .Release.Namespace }}
+  {{- if $syncOptions }}
   annotations:
     argocd.argoproj.io/sync-options: {{ $syncOptions }}
+  {{- end }}
 spec:
   type: metricbeat
   version: {{ .Values.stackVersion }}

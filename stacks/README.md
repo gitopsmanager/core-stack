@@ -20,7 +20,7 @@ skipped, for notes.
 
 | Group | Keys |
 |---|---|
-| **Always** | `cloud` (`aws`, `azure` or `gcp`), `environment`, `dns_zone`, `zone_prefix`, `cd_repo`, `cd_app_client_id`. `runs_on` is optional: the cloud's long-job runners, `gom-<cloud>-long`, unless the stack file or the repository variable `CORE_STACK_RUNNER` names another |
+| **Always** | `cloud` (`aws`, `azure` or `gcp`; `local` for a test cluster on your own PC, below), `environment`, `dns_zone`, `zone_prefix`, `cd_repo`, `cd_app_client_id`. `runs_on` is optional: the cloud's long-job runners, `gom-<cloud>-long`, unless the stack file or the repository variable `CORE_STACK_RUNNER` names another |
 | **Signing in** | AWS: `aws_region`, and `aws_role_arn` to assume one. Azure: `azure_client_id`, `azure_tenant_id`, `azure_subscription_id`, `azure_resource_group`. Google Cloud: `gcp_project`, `gcp_location`, and with `gcp_auth: oidc` `gcp_workload_identity_provider`, `gcp_service_account` |
 | **Secrets** | AWS: `secrets_region`, `secrets_role_arn`. Azure: `key_vault_name`, `eso_client_id`. Google Cloud: `gcp_secrets_project`, optionally `gcp_eso_service_account` |
 | **AWS load balancer** | `vpc_id`, `webhook_ca_bundle`, `nlb_subnets`, `nlb_security_group` (filled from the create's record when there is one) |
@@ -47,4 +47,23 @@ skipped, for notes.
 Check a file before running it: `python3 tools/resolve_stack.py --cluster <cluster>`
 prints what the run would use, or the first thing wrong.
 
-Examples: [`example-aws.json`](example-aws.json), [`example-azure.json`](example-azure.json), [`example-gcp.json`](example-gcp.json).
+Examples: [`example-aws.json`](example-aws.json), [`example-azure.json`](example-azure.json), [`example-gcp.json`](example-gcp.json), [`example-k3s.json`](example-k3s.json).
+
+## A local test cluster: `"cloud": "local"`
+
+A k3s cluster on your own PC ([`examples/k3s`](../examples/k3s/README.md)) has
+no cloud, and its stack file says so. With `"cloud": "local"`:
+
+- none of the sign-in, secrets, load balancer or DNS keys above apply, and
+  none is needed. Nothing is asked of AWS, Azure or Google Cloud
+- there is no `cd_app_client_id` and no `CD_APP_PRIVATE_KEY`: the GitHub App
+  is read from the cluster's own secret store, on the cluster's own runner
+- `runs_on` is `gom-local`, the runner the setup registers, unless the file
+  names another
+- what belongs to one cloud is not installed: the load balancer controller,
+  the cluster autoscaler, the node pool operators
+
+The runner the setup makes is marked as a local cluster's
+(`GOM_LOCAL_CLUSTER=true`), and every job checks that the mark and the stack
+file agree: a stack file that names a cloud is refused on the local runner,
+and a `local` one is refused anywhere else.

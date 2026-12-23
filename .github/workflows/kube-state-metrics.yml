@@ -24,7 +24,7 @@ on:
         type: string
         required: true
       cloud:
-        description: aws | azure | gcp
+        description: aws | azure | gcp | local
         type: string
         required: true
       environment:

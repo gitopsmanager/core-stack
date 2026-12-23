@@ -24,7 +24,7 @@ export KUBECONFIG
 
 # The same values files as helm_release.argo_cd, each only if it is there.
 value_flags=()
-for f in values.yaml values-aws.yaml values-local.yaml; do
+for f in values.yaml values-local.yaml; do
   if [ -f "$CHART/$f" ]; then value_flags+=(-f "$CHART/$f"); fi
 done
 

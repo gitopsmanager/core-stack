@@ -17,12 +17,11 @@
 
 global:
   gom:
-    cloud: ""        # aws | azure: picks the default-retain StorageClass
-    cluster: ""      # cluster name, as in the env map
-    # A local test cluster (k3s; examples/k3s). Set by the render on a runner
-    # with GOM_LOCAL_CLUSTER=true, never by hand: default-retain is then k3s's
+    # aws | azure | gcp: picks the default-retain StorageClass. local on a
+    # local test cluster (k3s; examples/k3s): default-retain is then k3s's
     # local-path provisioner.
-    local: false
+    cloud: ""
+    cluster: ""      # cluster name, as in the env map
 
   # The upstream chart's own switch for generating Elastic's all-in-one
   # manifest, which is what kmcore applied. It sets the names and the

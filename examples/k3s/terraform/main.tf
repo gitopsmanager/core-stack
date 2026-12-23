@@ -32,7 +32,7 @@ locals {
 # the default class (k3s's local-path is left alone). It cannot grow a
 # volume, and takes no parameters. StorageClass fields are immutable, so
 # these stay the same as core-stack's eck-operator renders default-retain on
-# a local cluster (global.gom.local).
+# a local cluster (global.gom.cloud local).
 
 resource "kubernetes_storage_class_v1" "this" {
   for_each = {
@@ -224,18 +224,17 @@ locals {
   argo_cd_chart = "${var.core_stack_dir}/components/argo-cd"
 
   # The component's own values files, last wins, each only if it is there:
-  # the charts treat this cluster as cloud aws, plus what is local. The same
+  # this cluster's cloud is local, as in its stack file. The same
   # list is in apply-infra-project.sh.
   argo_cd_values_files = [
-    for f in ["values.yaml", "values-aws.yaml", "values-local.yaml"] :
+    for f in ["values.yaml", "values-local.yaml"] :
     "${local.argo_cd_chart}/${f}" if fileexists("${local.argo_cd_chart}/${f}")
   ]
 
   argo_cd_set = [
-    { name = "global.gom.cloud", value = "aws" },
-    # A local test cluster: what render-component sets on a runner with
-    # GOM_LOCAL_CLUSTER=true.
-    { name = "global.gom.local", value = "true" },
+    # A local test cluster: what render-component sets from "cloud": "local"
+    # in the stack file.
+    { name = "global.gom.cloud", value = "local" },
     { name = "global.gom.cluster", value = var.cluster_name },
     { name = "global.gom.dnsZone", value = var.dns_zone },
     { name = "global.gom.zonePrefix", value = var.zone_prefix },

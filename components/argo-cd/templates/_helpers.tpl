@@ -8,12 +8,12 @@ Usage: include "gom-argocd.storeKey" (dict "root" $ "name" "global-cd-repo-secre
 */}}
 {{- define "gom-argocd.storeKey" -}}
 {{- $name := regexReplaceAll "[^A-Za-z0-9-]" .name "-" -}}
-{{- if and (eq .root.Values.global.gom.cloud "aws") (not .root.Values.global.gom.local) -}}
+{{- if eq .root.Values.global.gom.cloud "aws" -}}
 /EKSManager/{{ $name }}
-{{- else if or .root.Values.global.gom.local (has .root.Values.global.gom.cloud (list "azure" "gcp")) -}}
+{{- else if has .root.Values.global.gom.cloud (list "azure" "gcp" "local") -}}
 {{ $name }}
 {{- else -}}
-{{- fail "global.gom.cloud must be aws, azure or gcp" -}}
+{{- fail "global.gom.cloud must be aws, azure, gcp or local" -}}
 {{- end -}}
 {{- end -}}
 
@@ -24,12 +24,12 @@ names Traefik's chart uses.
 {{- define "gom-argocd.zoneCertRemoteKey" -}}
 {{- if .Values.zoneCert.remoteKey -}}
 {{- .Values.zoneCert.remoteKey -}}
-{{- else if and (eq .Values.global.gom.cloud "aws") (not .Values.global.gom.local) -}}
+{{- else if eq .Values.global.gom.cloud "aws" -}}
 /EKSManagerZones/{{ required "global.gom.zonePrefix is required" .Values.global.gom.zonePrefix }}-dns-zone-certs
-{{- else if or .Values.global.gom.local (has .Values.global.gom.cloud (list "azure" "gcp")) -}}
+{{- else if has .Values.global.gom.cloud (list "azure" "gcp" "local") -}}
 {{ required "global.gom.zonePrefix is required" .Values.global.gom.zonePrefix }}-dns-zone-certs
 {{- else -}}
-{{- fail "global.gom.cloud must be aws, azure or gcp" -}}
+{{- fail "global.gom.cloud must be aws, azure, gcp or local" -}}
 {{- end -}}
 {{- end -}}
 

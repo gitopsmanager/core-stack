@@ -28,8 +28,8 @@ no suffix is GitOps Manager's (overwritten by every sync), a dotted suffix is
 the client's (never shipped, never touched):
 
     values.yaml, values-subscription.yaml, values-<cloud>.yaml      ours
-    values-local.yaml       ours, only on a local test cluster (the runner
-                            has GOM_LOCAL_CLUSTER=true; examples/k3s)
+                            (the cloud is aws, azure, gcp, or local on a
+                            local test cluster, examples/k3s)
     values.<environment>.yaml, values.<cluster>.yaml                theirs
     values.<release>.yaml   theirs, only for a component installed more than
                             once per cluster (arc-runner-sets-<org>)
@@ -87,12 +87,9 @@ def source(a, name, sub=""):
 def layers(a, prefix):
     """The file names, in order, for values (prefix 'values') or patches ('patch')."""
     if prefix == "values":
+        # values-local.yaml on a local test cluster (cloud "local";
+        # examples/k3s): what a cloud would give is the cluster's own there.
         ours = ["values.yaml", "values-subscription.yaml", f"values-{a.cloud}.yaml"]
-        # A local test cluster (GOM_LOCAL_CLUSTER=true on the runner;
-        # examples/k3s): what cannot run without a cloud is scaled to zero or
-        # pointed at the cluster itself. Never read on a cloud runner.
-        if os.environ.get("GOM_LOCAL_CLUSTER") == "true":
-            ours.append("values-local.yaml")
     else:
         ours = ["patch.yaml", f"patch-{a.cloud}.yaml"]
     theirs = [a.environment, a.cluster] + ([a.release] if a.release != a.component else [])
