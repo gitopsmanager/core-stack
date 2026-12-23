@@ -69,6 +69,7 @@ RUNNER_LABEL="gom-local"
 SKIP_HEADLAMP="false"
 NO_TRUST="false"
 RENEW_HEADLAMP="false"
+REPLACE_APP="false"
 # Always on: the image cache is part of the example, not an option.
 IMAGE_CACHE="true"
 IDENTITY_BOOTSTRAP=""
@@ -131,6 +132,10 @@ asks nothing of Azure.
                       Use a GitHub App you already made: the file teardown.sh
                       --save-app-secret wrote. No App is created and nothing is
                       asked in the browser.
+  --replace-app       Make a new GitHub App and put it in place of the one the
+                      cluster has stored, when that one no longer works (it
+                      was deleted on GitHub, or its key was removed). It asks
+                      first: the stored key is gone for good afterwards.
 
   --no-trust          Do not add mkcert's certificate authority to this PC's
                       trusted list. The certificate is made all the same, and
@@ -180,6 +185,7 @@ while [[ $# -gt 0 ]]; do
     --image-cache)        IMAGE_CACHE="true"; shift ;;
     --identity-bootstrap) need_value "$1" "${2:-}"; IDENTITY_BOOTSTRAP="$2"; shift 2 ;;
     --app-secret-file)    need_value "$1" "${2:-}"; APP_SECRET_FILE="$2"; shift 2 ;;
+    --replace-app)        REPLACE_APP="true"; shift ;;
     --cluster)            need_value "$1" "${2:-}"; CLUSTER="$2"; shift 2 ;;
     --dns-zone)           need_value "$1" "${2:-}"; DNS_ZONE="$2"; shift 2 ;;
     --zone-prefix)        need_value "$1" "${2:-}"; ZONE_PREFIX="$2"; shift 2 ;;
@@ -712,9 +718,40 @@ else
 fi
 
 info "GitHub App for the CD repo"
-if kubectl get secret global-cd-repo-secret --namespace "$SECRETS_NAMESPACE" >/dev/null 2>&1; then
-  # Never written over: it holds the App's private key, shown only once.
-  success "global-cd-repo-secret is already in the store; kept. No App was created."
+APP_ARGS=(--cd-repo "$CD_REPO" --namespace "$SECRETS_NAMESPACE" --kubeconfig "$KUBECONFIG")
+CHECK_APP=(python3 "$(native_path "$SCRIPT_DIR/check-cluster.py")" "${APP_ARGS[@]}" --cluster "$CLUSTER" --only app)
+if kubectl get secret global-cd-repo-secret --namespace "$SECRETS_NAMESPACE" >/dev/null 2>&1 && [[ "$REPLACE_APP" == "true" ]]; then
+  # Only when asked, and only after a yes: the stored key cannot be read back
+  # from GitHub, so what is replaced is gone.
+  warn "--replace-app: a new GitHub App is made and put in place of the one in global-cd-repo-secret. The stored key is gone for good afterwards. Delete the old App on GitHub yourself when this is done."
+  if [[ "$ASSUME_YES" != "true" ]]; then
+    [[ -t 0 ]] || error "--replace-app needs your yes: run it at a terminal, or with --yes."
+    read -r -p "Replace the stored App? Type yes to go on: " REPLY_APP || REPLY_APP=""
+    [[ "$REPLY_APP" == "yes" ]] || error "Not replaced. Nothing was changed."
+  fi
+  REPLACE_ARGS=("${APP_ARGS[@]}" --replace)
+  [[ -z "$ORG" ]] || REPLACE_ARGS+=(--org "$ORG")
+  python3 "$(native_path "$SCRIPT_DIR/create-app.py")" "${REPLACE_ARGS[@]}" \
+    || error "The GitHub App was not set up. Fix what it reports and run this again."
+elif kubectl get secret global-cd-repo-secret --namespace "$SECRETS_NAMESPACE" >/dev/null 2>&1; then
+  # Never written over: it holds the App's private key, shown only once. But
+  # "it is there" is not "it works": ask GitHub.
+  CHECK_RC=0
+  "${CHECK_APP[@]}" || CHECK_RC=$?
+  if [[ "$CHECK_RC" == 3 ]]; then
+    # Installed again on GitHub: the key is the same, the installation is new.
+    UPDATE_ID="$ASSUME_YES"
+    if [[ "$UPDATE_ID" != "true" && -t 0 ]]; then
+      read -r -p "Write the App's new installation id into global-cd-repo-secret? The key is not changed. (y/n) " REPLY_APP || REPLY_APP=""
+      [[ "$REPLY_APP" == "y" || "$REPLY_APP" == "yes" ]] && UPDATE_ID="true"
+    fi
+    [[ "$UPDATE_ID" == "true" ]] || error "The stored GitHub App names an old installation, and it was not changed. Run this again and answer y, or see above."
+    "${CHECK_APP[@]}" --update-installation-id \
+      || error "The stored GitHub App still does not work. See above."
+  elif [[ "$CHECK_RC" != 0 ]]; then
+    error "The GitHub App the cluster has stored does not work. What is wrong, and how to put it right, is above."
+  fi
+  success "global-cd-repo-secret is in the store and GitHub accepts it; kept. No App was created."
 elif [[ -n "$APP_SECRET_FILE" ]]; then
   # A Secret saved from an earlier cluster: keep its values, give it this
   # store's name and namespace, and drop everything the old cluster added.
@@ -732,9 +769,9 @@ print(json.dumps({'apiVersion': 'v1', 'kind': 'Secret', 'type': 'Opaque',
     || error "Could not load the App's Secret from $APP_SECRET_FILE."
   success "Loaded global-cd-repo-secret from $APP_SECRET_FILE. No App was created."
 else
-  APP_ARGS=(--cd-repo "$CD_REPO" --namespace "$SECRETS_NAMESPACE" --kubeconfig "$KUBECONFIG")
-  [[ -z "$ORG" ]] || APP_ARGS+=(--org "$ORG")
-  python3 "$(native_path "$SCRIPT_DIR/create-app.py")" "${APP_ARGS[@]}" \
+  NEW_ARGS=("${APP_ARGS[@]}")
+  [[ -z "$ORG" ]] || NEW_ARGS+=(--org "$ORG")
+  python3 "$(native_path "$SCRIPT_DIR/create-app.py")" "${NEW_ARGS[@]}" \
     || error "The GitHub App was not set up. Fix what it reports and run this again."
 fi
 
@@ -907,6 +944,12 @@ else
 ) || error "Terraform failed. Its messages are above. Fix what it reports and run this again."
 success "Argo CD is installed."
 fi
+
+# Does the stored admin password sign in, and can Argo CD read the CD repo?
+# Told, never fatal: the install itself talks to Argo CD through kubectl.
+info "Argo CD sign-in"
+python3 "$(native_path "$SCRIPT_DIR/check-cluster.py")" "${APP_ARGS[@]}" --cluster "$CLUSTER" --only argocd \
+  || warn "Argo CD's sign-in could not be checked. See above."
 
 # =============================================================================
 # 7. THE RUNNER

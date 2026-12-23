@@ -120,8 +120,36 @@ jobs:
           [ -f "$RUNNER_TEMP/record.json" ] && record=(--bootstrap-outputs "$RUNNER_TEMP/record.json")
           python3 tools/resolve_stack.py --cluster "$CLUSTER" --config "$CONFIG" --runner "$RUNNER" "${record[@]}"
 
-  install:
+  # A local test cluster only (examples/k3s). What the cluster has stored is
+  # asked about before anything is installed: does GitHub still accept the
+  # GitHub App in the cluster's secret store, and is it installed on the CD
+  # repo and no other? A wrong App otherwise shows up as a failed commit or a
+  # failed sync, somewhere in the middle of the run. Argo CD's admin sign-in
+  # and its reading of the CD repo are checked too, as warnings.
+  cluster-check:
+    name: Cluster check
     needs: resolve
+    if: ${{ fromJSON(needs.resolve.outputs.config).cloud == 'local' }}
+    runs-on: ${{ fromJSON(needs.resolve.outputs.config).runs_on }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: The GitHub App and Argo CD's sign-in
+        shell: bash
+        env:
+          CLUSTER: ${{ fromJSON(needs.resolve.outputs.config).cluster }}
+          CD_REPO: ${{ fromJSON(needs.resolve.outputs.config).cd_repo }}
+        run: |
+          python3 examples/k3s/check-cluster.py --cd-repo "$CD_REPO" --cluster "$CLUSTER" \
+            --namespace "${GOM_LOCAL_SECRETS_NAMESPACE:-gom-local-secrets}" --kubeconfig "$GOM_LOCAL_KUBECONFIG"
+
+  # Not after a failed cluster check; on a cloud that job is skipped.
+  install:
+    needs: [resolve, cluster-check]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.cluster-check.result != 'failure' }}
     uses: ./.github/workflows/core-stack.yml
     with:
       runs_on: ${{ fromJSON(needs.resolve.outputs.config).runs_on }}
@@ -209,13 +237,15 @@ jobs:
     secrets:
       cd_app_private_key: ${{ secrets[fromJSON(needs.resolve.outputs.config).cd_app_key_secret] }}
 
-  # The example app, when the stack file asks for it. `needs: install` without
-  # an always(): it runs only when every component above installed.
+  # The example app, when the stack file asks for it, and only when every
+  # component above installed. Said outright, not left to the default: on a
+  # cloud the cluster check before the install is skipped, and GitHub's default
+  # skips every job after a skipped one.
   #
   # @main: the example has no release branches.
   example-app:
     needs: [resolve, install]
-    if: ${{ fromJSON(needs.resolve.outputs.config).install_example_app }}
+    if: ${{ !cancelled() && needs.install.result == 'success' && fromJSON(needs.resolve.outputs.config).install_example_app }}
     permissions:
       contents: read
       id-token: write

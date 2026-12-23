@@ -533,6 +533,19 @@ deploy reaches Argo CD at its `.localhost` address. If you ever restart
 
 The cluster keeps its state. Give it a few minutes to settle.
 
+To see that what the cluster has stored still works before you run a
+workflow, in Bash, from the top folder of your copy:
+
+```bash
+python3 examples/k3s/check-cluster.py --cd-repo <your-org>/continuous-deployment
+```
+
+It asks GitHub whether the stored GitHub App is still accepted and still
+installed on your CD repo and no other, and asks Argo CD whether the stored
+admin password signs in and whether it can read the CD repo. The same check
+is the first job of every `install-core-stack` run on a local cluster, and
+the setup runs it each time.
+
 ## Removing it
 
 ```bash
@@ -588,6 +601,23 @@ a firewall may block a registry outright. If you can, use a PC outside the
 company network.
 
 ## When something goes wrong
+
+**The "Cluster check" job fails, or the setup says the stored GitHub App
+does not work.** The cluster keeps the App's key from the first setup, and
+GitHub has since changed: each line marked `[PROBLEM]` says what.
+
+- *The App is installed on other repos too, or not on your CD repo.* Change
+  it on the page the message links to, then re-run.
+- *The App was installed again.* Uninstalling and installing gives the App a
+  new installation. Run `bash examples/k3s/setup.sh`: it asks, then writes
+  the new installation id into the cluster. The key is not changed.
+- *GitHub does not accept the stored key.* The App was deleted, or its key
+  removed. Run `bash examples/k3s/setup.sh --replace-app`: it asks first,
+  then makes a new App in the browser and stores it in place of the old one.
+
+A `[WARN]` about Argo CD does not stop the install. "Argo CD cannot read the
+CD repo" usually follows a problem with the App above and clears once that is
+put right.
 
 **One component's job fails.** Fix the cause, then on the run's page choose
 **Re-run failed jobs**. The jobs that passed are not run again.
