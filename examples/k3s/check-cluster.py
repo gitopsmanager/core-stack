@@ -11,9 +11,10 @@ workflow then fails in the middle of a job, with a message about a token or a
 sync. This says so first, and says what to do.
 
 Run by examples/k3s/setup.sh, on every run, and by install-core-stack as its
-first job on a local cluster. By hand:
+first job on a local cluster. By hand, run check-cluster.sh beside this: it
+finds a Python that runs, the CD repo and the kubeconfig, and starts this:
 
-    python3 check-cluster.py --cd-repo <your-org>/continuous-deployment
+    bash examples/k3s/check-cluster.sh
 
 What it checks:
 

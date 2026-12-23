@@ -537,8 +537,12 @@ To see that what the cluster has stored still works before you run a
 workflow, in Bash, from the top folder of your copy:
 
 ```bash
-python3 examples/k3s/check-cluster.py --cd-repo <your-org>/continuous-deployment
+bash examples/k3s/check-cluster.sh
 ```
+
+There is nothing to give it: it reads your CD repo from the stack file, uses
+the kubeconfig the setup wrote, and finds a Python that runs on this PC,
+whatever it is called.
 
 It asks GitHub whether the stored GitHub App is still accepted and still
 installed on your CD repo and no other, and asks Argo CD whether the stored

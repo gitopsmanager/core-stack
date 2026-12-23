@@ -270,37 +270,11 @@ add_problem() { PROBLEMS="${PROBLEMS}${PROBLEMS:+
 
 command -v git >/dev/null 2>&1 || error "git was not found on the PATH."
 
-# Python: one that RUNS, 3.11 or newer. Being on the PATH is not enough: on
-# Windows "python3" is often a stub that only opens the Microsoft Store, while
-# the Python that was installed is called "python" or "py". The first that
-# works is used, and when its name is not python3 a small python3 that starts
-# it is put first on the PATH, for this script and the ones it runs.
-python_works() {
-  "$@" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1
-}
-PYTHON_FOUND=""
-if python_works python3; then
-  PYTHON_FOUND="python3"
-else
-  for candidate in "python" "py -3"; do
-    # shellcheck disable=SC2086
-    if python_works $candidate; then
-      PYTHON_FOUND="$candidate"
-      mkdir -p "$WORK_DIR/bin"
-      printf '#!/usr/bin/env bash\nexec %s "$@"\n' "$candidate" > "$WORK_DIR/bin/python3"
-      chmod +x "$WORK_DIR/bin/python3"
-      export PATH="$WORK_DIR/bin:$PATH"
-      hash -r
-      break
-    fi
-  done
-fi
-if [[ -z "$PYTHON_FOUND" ]] || ! python_works python3; then
-  error "No working Python 3.11 or newer was found. Tried: python3, python, py -3.
-       On Windows a python3 that only opens the Microsoft Store does not count.
-       Install Python (the prerequisites script does it), open a new window and
-       run this again."
-fi
+# Python: one that RUNS, 3.11 or newer, whatever it is called on this PC
+# (find-python.sh). After this, python3 is that Python.
+# shellcheck source=find-python.sh
+source "$SCRIPT_DIR/find-python.sh"
+find_python || error "$PYTHON_PROBLEM"
 [[ "$PYTHON_FOUND" == "python3" ]] || echo "  Python            '$PYTHON_FOUND' (python3 on this PC does not run; $WORK_DIR/bin/python3 starts it)"
 
 # The core-stack repo: where this clone came from. Both forms of a GitHub
