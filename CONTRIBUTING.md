@@ -28,16 +28,38 @@ happens to it, and what the labels on contributed components mean.
 For anything larger than a fix, open an issue first, so nobody builds
 something that can't be merged.
 
+## Release feedback
+
+You tried a release and it worked, or it worked after changes, or it did not:
+all three are worth sending, as one pull request that adds one page.
+
+1. Copy [`testing/TEMPLATE.md`](testing/TEMPLATE.md) to
+   `testing/<release>-<system>-<processor>.md`, for example
+   `testing/v0.1.0-alpha.7-macos-arm64.md`. One page for each machine you
+   tried.
+2. Fill it in: the machine, what you installed and what you switched off,
+   what you had to change to make it work, and how it ended.
+3. Open the pull request, titled `Release feedback: <release> on <system>`,
+   and sign the agreement as above. Commit with the email address you want
+   the credit under.
+
+A page says what happened on one machine on one day. It is not corrected
+later: a fix shows up as the next release's page. If you also want to send
+the fixes themselves, that is a second pull request, so the page can be
+merged without waiting for them.
+
 ## What happens to a merged change
 
 This repository is a snapshot of the source GitOps Manager develops in
-private, published every 8 months. A fix merged here is usable from `main`
+private, published once a year. A fix merged here is usable from `main`
 straight away. A maintainer then carries it into the source, with your name
 on it, so the next published snapshot includes it and does not undo it. It
 also reaches GitOps Manager's subscribers in their next release.
 
-A published snapshot replaces the files it ships. Files it never shipped,
-such as a component you contributed, are left as they are.
+A published snapshot makes this repository's files the same as the source's,
+which is why a merged change is carried into the source first. The one
+exception is the `testing/` folder: it belongs to this repository, and a
+snapshot never removes a page from it.
 
 ## Community, Verified, Core
 

@@ -45,7 +45,7 @@ set -euo pipefail
 WORK_DIR="${GOM_K3S_WORK_DIR:-$HOME/.gom-k3s}"
 LIST_FILE=""
 RELEASE=""
-PORT="5000"
+PORT=""
 REFRESH="false"
 ASSUME_YES="false"
 REGISTRY_IMAGE="docker.io/library/registry:3"
@@ -68,8 +68,11 @@ Usage:
   --list <file>       A list of your own, one image a line (default:
                       <work dir>/images.txt). Lines starting with # are notes.
   --work-dir <dir>    Default: ~/.gom-k3s, or GOM_K3S_WORK_DIR.
-  --port <port>       The port the registry is published on, on this PC only
-                      (default: 5000). Used by fill and status.
+  --port <port>       The port the registry is published on, on this PC only,
+                      for filling it. Default: 5000, or the next free port up
+                      to 5010 when 5000 is taken (on a Mac, AirPlay Receiver
+                      holds it). A registry that is already there keeps the
+                      port it was made with, and that port is used.
   --refresh           fill: pull and push every image again, also the ones the
                       registry already holds.
   --registry-image <image>
@@ -106,7 +109,7 @@ while [[ $# -gt 0 ]]; do
     *)  EXTRA_IMAGES+=("$1"); shift ;;
   esac
 done
-[[ "$PORT" =~ ^[0-9]+$ ]] || error "--port '$PORT' is not a port."
+[[ -z "$PORT" || "$PORT" =~ ^[0-9]+$ ]] || error "--port '$PORT' is not a port."
 # A release's list belongs to the release: read here, written only by the
 # release build.
 if [[ -n "$RELEASE" ]]; then
@@ -131,6 +134,32 @@ export MSYS_NO_PATHCONV=1
 command -v podman >/dev/null || error "podman was not found."
 podman info >/dev/null 2>&1 || error "podman does not answer. Start its machine: podman machine start"
 
+# The port the registry is published on, on this PC. Only this script uses
+# it, to fill and to look: the cluster reaches the registry by its name on
+# podman's network, on the registry's own port, whatever this one is.
+#   - A registry that is already there: the port it was made with.
+#   - A new one: --port, or 5000, or the next port nothing is listening on.
+# remove and record do not use it.
+port_in_use() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+if [[ "$COMMAND" != "fill" && "$COMMAND" != "status" ]]; then
+  PORT="${PORT:-5000}"
+elif podman container exists "$REGISTRY_CONTAINER" 2>/dev/null; then
+  PUBLISHED=$(podman inspect "$REGISTRY_CONTAINER" \
+    --format '{{with index .HostConfig.PortBindings "5000/tcp"}}{{(index . 0).HostPort}}{{end}}' 2>/dev/null || true)
+  [[ "$PUBLISHED" =~ ^[0-9]+$ ]] || error "Could not read the port the registry $REGISTRY_CONTAINER is published on. Remove it (image-cache.sh remove) and fill it again."
+  if [[ -n "$PORT" && "$PORT" != "$PUBLISHED" ]]; then
+    error "The registry $REGISTRY_CONTAINER is already there, published on port $PUBLISHED, not $PORT. Leave --port out, or remove the registry first (image-cache.sh remove)."
+  fi
+  PORT="$PUBLISHED"
+elif [[ -z "$PORT" ]]; then
+  for candidate in 5000 5001 5002 5003 5004 5005 5006 5007 5008 5009 5010; do
+    if ! port_in_use "$candidate"; then PORT="$candidate"; break; fi
+  done
+  [[ -n "$PORT" ]] || error "Ports 5000 to 5010 are all in use on this PC. Name a free one with --port."
+  if [[ "$PORT" != "5000" && "$COMMAND" == "fill" ]]; then
+    echo "Port 5000 is in use on this PC (on a Mac, AirPlay Receiver holds it), so the registry will be published on port $PORT."
+  fi
+fi
 LOCAL="localhost:$PORT"
 
 # An image name in full: registry/path:tag. "busybox" is

@@ -144,6 +144,28 @@ add_repo() { # <name> <key url> <dearmor: yes|no> <source line after the [option
   $SUDO apt-get update -qq
 }
 
+# The release name to ask a maker's repository for: this system's when the
+# repository has a list for it, else the newest earlier release of the same
+# distribution that it has. A new release (Debian 13, when this was written)
+# is out before every maker has a list for it, and packages built for the
+# release before install on it.
+repo_release() { # <repository address>
+  local base="$1" id candidates candidate
+  id="$(. /etc/os-release 2>/dev/null && echo "${ID:-}")"
+  case "$id" in
+    debian) candidates="$CODENAME trixie bookworm" ;;
+    ubuntu) candidates="$CODENAME noble jammy" ;;
+    *)      candidates="$CODENAME" ;;
+  esac
+  for candidate in $candidates; do
+    if curl -fsSIL -o /dev/null "$base/dists/$candidate/Release" 2>/dev/null; then
+      [[ "$candidate" == "$CODENAME" ]] || echo "          $base has no list for $CODENAME yet; using its list for $candidate." >&2
+      echo "$candidate"; return 0
+    fi
+  done
+  echo "$CODENAME"
+}
+
 install_tool() { # <tool>
   case "$1" in
     git|podman|python3|openssl)
@@ -152,13 +174,13 @@ install_tool() { # <tool>
       $SUDO apt-get install -y -qq mkcert libnss3-tools ;;
     terraform)
       add_repo hashicorp https://apt.releases.hashicorp.com/gpg yes \
-        "https://apt.releases.hashicorp.com $CODENAME main" && $SUDO apt-get install -y -qq terraform ;;
+        "https://apt.releases.hashicorp.com $(repo_release https://apt.releases.hashicorp.com) main" && $SUDO apt-get install -y -qq terraform ;;
     kubectl)
       add_repo kubernetes "https://pkgs.k8s.io/core:/stable:/$KUBECTL_MINOR/deb/Release.key" yes \
         "https://pkgs.k8s.io/core:/stable:/$KUBECTL_MINOR/deb/ /" && $SUDO apt-get install -y -qq kubectl ;;
     az)
       add_repo azure-cli https://packages.microsoft.com/keys/microsoft.asc yes \
-        "https://packages.microsoft.com/repos/azure-cli/ $CODENAME main" && $SUDO apt-get install -y -qq azure-cli ;;
+        "https://packages.microsoft.com/repos/azure-cli/ $(repo_release https://packages.microsoft.com/repos/azure-cli) main" && $SUDO apt-get install -y -qq azure-cli ;;
     helm)
       local dir file="helm-$HELM_VERSION-linux-$ARCH.tar.gz"
       dir=$(mktemp -d)
@@ -610,6 +632,53 @@ elif [[ -n "$REPO_ROOT" && "$STANDALONE" != "true" ]]; then
   fi
 fi
 # === end of the part the two scripts share ===================================
+
+# --- Kernel ------------------------------------------------------------------
+# k3s runs in a container here, on this PC's own kernel (Windows and macOS
+# have podman's machine, whose kernel has all of this). A container cannot
+# load kernel modules, so what k3s needs must be loaded on the PC first, and
+# a small kernel (some cloud and VM images ship one) may not have a module
+# at all. Each module is: loaded (or built into the kernel), there but not
+# loaded, or not in this kernel.
+section "Kernel"
+PATH="$PATH:/sbin:/usr/sbin"
+KERNEL="$(uname -r)"
+MODULES_FILE=/etc/modules-load.d/gom-k3s.conf
+module_state() { # <module>   -> loaded | available | absent
+  local name="${1//-/_}"
+  if [[ -d "/sys/module/$name" ]]; then echo loaded; return; fi
+  if grep -qE "/${name//_/[-_]}\.ko" "/lib/modules/$KERNEL/modules.builtin" 2>/dev/null; then echo loaded; return; fi
+  if have modinfo && modinfo "$1" >/dev/null 2>&1; then echo available; else echo absent; fi
+}
+# <module> <what it is for>. Loads it with --install, and has it loaded at
+# each start of the PC.
+need_module() {
+  local module="$1" what="$2"
+  case "$(module_state "$module")" in
+    loaded) ok "kernel module $module ($what)" ;;
+    available)
+      if [[ "$INSTALL" == "true" ]] && $SUDO modprobe "$module" 2>/dev/null; then
+        grep -qx "$module" "$MODULES_FILE" 2>/dev/null || echo "$module" | $SUDO tee -a "$MODULES_FILE" >/dev/null
+        ok "kernel module $module ($what): loaded now, and at each start ($MODULES_FILE)"
+      else
+        missing "The kernel module $module ($what) is not loaded:  sudo modprobe $module  (and add it to $MODULES_FILE to have it after a restart)"
+      fi ;;
+    *) missing "This kernel ($KERNEL) has no module $module ($what). A small cloud or VM kernel leaves modules out: install the distribution's full kernel (Debian: linux-image-amd64 or linux-image-arm64; Ubuntu: linux-image-generic), restart, and run this again." ;;
+  esac
+}
+need_module overlay      "container file systems"
+need_module br_netfilter "pod traffic through Kubernetes services"
+need_module vxlan        "Flannel, the pod network"
+need_module nf_conntrack "connection tracking for services"
+# The service rules (kube-proxy, and ServiceLB for ports 80 and 443) are
+# written with iptables, in either of its two kernel forms.
+if [[ "$(module_state nf_tables)" == loaded || "$(module_state iptable_nat)" == loaded ]]; then
+  ok "kernel firewall rules (nf_tables or iptables), for services and ServiceLB"
+elif [[ "$(module_state nf_tables)" == available ]]; then
+  need_module nf_tables "service rules and ServiceLB"
+else
+  need_module iptable_nat "service rules and ServiceLB"
+fi
 
 # --- Ports -------------------------------------------------------------------
 section "Ports"

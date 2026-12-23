@@ -25,6 +25,11 @@
 #   --with-headlamp              you have an Entra tenant you administer:
 #                                instead of being asked
 #   --ssh                        git reaches GitHub over SSH, with your key
+#   --with-elastic               podman's machine gets 16 GB, for the Elastic
+#   --without-elastic            stack, or 8 GB without it: instead of being
+#                                asked when the machine is made. Without
+#                                either, and nobody to ask: with it on a Mac
+#                                of 32 GB or more, without it on a smaller one
 #
 # Headlamp follows the stack file once there is one: "install_headlamp":
 # false (no Entra tenant you administer) and the Azure CLI is not asked for.
@@ -46,11 +51,14 @@ CORE_NAME=""
 CD_NAME=""
 FOLDER=""
 CLUSTER="k3s-local"
+ELASTIC=""   # with | without | "" (asked, or decided from the Mac's memory)
 need_value() { [[ -n "${2:-}" ]] || { echo "$1 needs a value (see --help)" >&2; exit 2; }; }
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --install) INSTALL=true ;;
     --with-headlamp) WITH_HEADLAMP=true ;;
+    --with-elastic) ELASTIC=with ;;
+    --without-elastic) ELASTIC=without ;;
     --ssh) USE_SSH=true ;;
     --owner) need_value "$1" "${2:-}"; OWNER="$2"; shift ;;
     --core-stack-repo) need_value "$1" "${2:-}"; CORE_NAME="$2"; shift ;;
@@ -159,11 +167,38 @@ fi
 section "podman"
 if have podman; then
   if [[ -z "$(podman machine list --format '{{.Name}}' 2>/dev/null)" ]]; then
+    # How much of this Mac's memory the machine gets is fixed when it is
+    # made, and the Elastic stack (logs and metrics) decides it: 16 GB with
+    # it, 8 GB without. A Mac with less than 32 GB cannot spare 16.
+    mac_gb=$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1073741824 ))
+    elastic_default=without
+    (( mac_gb >= 32 )) && elastic_default=with
+    if [[ -z "$ELASTIC" && "$INSTALL" == "true" && -t 0 ]]; then
+      echo ""
+      echo "          This Mac has $mac_gb GB of memory. podman's machine is given a share of it"
+      echo "          when it is made:"
+      echo "            1. Without the Elastic stack (logs and metrics): 8 GB"
+      echo "            2. With the Elastic stack: 16 GB (for a Mac with 32 GB or more)"
+      choice=2; [[ "$elastic_default" == without ]] && choice=1
+      read -r -p "          1 or 2 [$choice]: " answer || true
+      case "$(printf '%s' "$answer" | tr -d '[:space:]')" in
+        1) ELASTIC=without ;;
+        2) ELASTIC=with ;;
+        "") ELASTIC="$elastic_default" ;;
+        *) echo "          Not 1 or 2: taking $choice."; ELASTIC="$elastic_default" ;;
+      esac
+    fi
+    [[ -n "$ELASTIC" ]] || ELASTIC="$elastic_default"
+    machine_mb=8192
+    [[ "$ELASTIC" == with ]] && machine_mb=16384
+    if [[ "$ELASTIC" == with ]] && (( mac_gb > 0 && mac_gb < 32 )); then
+      warn "This Mac has $mac_gb GB and podman's machine takes 16 of them for the Elastic stack: little is left for macOS."
+    fi
     if [[ "$INSTALL" == "true" ]]; then
-      info "Making podman's machine (rootful, 16 GB of memory) ..."
-      podman machine init --rootful --memory 16384 || missing "podman machine init did not finish."
+      info "Making podman's machine (rootful, $(( machine_mb / 1024 )) GB of memory, $ELASTIC the Elastic stack) ..."
+      podman machine init --rootful --memory "$machine_mb" || missing "podman machine init did not finish."
     else
-      missing "podman has no machine:  podman machine init --rootful --memory 16384"
+      missing "podman has no machine:  podman machine init --rootful --memory $machine_mb   ($(( machine_mb / 1024 )) GB, $ELASTIC the Elastic stack; this Mac has $mac_gb GB)"
     fi
   fi
   if ! podman info >/dev/null 2>&1 && [[ "$INSTALL" == "true" ]]; then
@@ -184,6 +219,11 @@ if have podman; then
     gb=$(( mem / 1073741824 ))
     tenths=$(( mem * 10 / 1073741824 ))   # a "16 GB" machine reports a little under
     if (( tenths >= 150 )); then ok "podman has ${gb} GB of memory"
+    elif (( tenths >= 75 )) && [[ "$ELASTIC" != with ]]; then
+      # A machine of this size was made for the stack without Elastic, now or
+      # on an earlier run; the stack file is checked against it further on.
+      ELASTIC=without
+      ok "podman has about ${gb} GB of memory: enough without the Elastic stack"
     elif (( tenths >= 75 )); then warn "podman has about ${gb} GB of memory: enough without the Elastic stack (\"install_eck\": false), not with it (16 GB):  podman machine stop; podman machine set --memory 16384; podman machine start"
     else missing "podman has about ${gb} GB of memory; 8 GB is the least (16 GB with the Elastic stack):  podman machine stop; podman machine set --memory 16384; podman machine start"
     fi
@@ -539,6 +579,22 @@ elif [[ -n "$REPO_ROOT" && "$STANDALONE" != "true" ]]; then
   fi
 fi
 # === end of the part the two scripts share ===================================
+
+# --- The Elastic stack, in a stack file this run wrote -----------------------
+# Chosen without it above (podman's machine has 8 GB): the stack file says so
+# too, so the install does not try. A stack file that was already there is
+# yours and is left as it is.
+if [[ "$ELASTIC" == without && -n "$REPO_ROOT" && -f "$REPO_ROOT/stacks/$CLUSTER.json" ]]; then
+  stack="$REPO_ROOT/stacks/$CLUSTER.json"
+  if [[ -n "$STACK_WRITTEN" ]]; then
+    if grep -q '"install_eck"' "$stack" \
+       && sed -e 's#\("install_eck"[[:space:]]*:[[:space:]]*\)[a-z]*#\1false#' "$stack" > "$stack.new" && mv "$stack.new" "$stack"; then
+      ok "$STACK_WRITTEN: \"install_eck\": false, to match the memory podman has. To have the Elastic stack later, give podman 16 GB (podman machine stop; podman machine set --memory 16384; podman machine start) and set it to true."
+    fi
+  elif podman info >/dev/null 2>&1 && grep -q '"install_eck"[[:space:]]*:[[:space:]]*true' "$stack"; then
+    warn "stacks/$CLUSTER.json has \"install_eck\": true, and podman has too little memory for the Elastic stack. Set it to false, or give podman 16 GB:  podman machine stop; podman machine set --memory 16384; podman machine start"
+  fi
+fi
 
 # --- Ports -------------------------------------------------------------------
 section "Ports"

@@ -264,6 +264,12 @@ It stops with a list, and changes nothing, when any of these is wrong:
 | Whole stack, with the Elastic stack | 16 GB | about 30 GB |
 | Without it (`"install_eck": false`) | 8 GB | about 15 GB |
 
+On a Mac the prerequisites script asks which of the two rows you want when it
+makes podman's machine, shows the Mac's memory, and suggests the second row
+on a Mac with less than 32 GB. Choosing it also writes `"install_eck": false`
+into the stack file the script makes. `--with-elastic` or `--without-elastic`
+answers it beforehand.
+
 On Windows the machine gets half the PC's memory unless you say otherwise.
 Copy [`wslconfig.example`](wslconfig.example) to `%UserProfile%\.wslconfig`
 and restart WSL, as that file describes.
@@ -272,6 +278,35 @@ The first install downloads several GB of container images. On a slow
 connection that is the longest part.
 
 ## Steps
+
+### On Linux: sudo, and the kernel
+
+Linux has no podman machine: the containers run on the PC itself, and k3s
+needs rootful podman. So on Linux everything that talks to podman runs as
+root:
+
+- **Put `sudo` in front of** `image-cache.sh`, `setup.sh`,
+  `check-cluster.sh`, `teardown.sh` and every `podman` command in this guide.
+  For example `sudo bash examples/k3s/setup.sh`.
+- **Skip the `podman machine` commands.** There is no machine to start, stop
+  or resize.
+- **The kubeconfig is root's.** Under `sudo` the setup's work folder is in
+  root's home (usually `/root/.gom-k3s`), so `kubectl` needs `sudo` and that
+  file: `sudo kubectl --kubeconfig /root/.gom-k3s/kubeconfig get pods -A`.
+  To have it somewhere else, name the folder: `--work-dir <folder>`, on the
+  setup and on the check and removal scripts alike.
+- **A browser is not opened for you.** A script run as root has no desktop to
+  open a page on, so it prints each address for you to open yourself.
+- **The kernel.** k3s runs on the PC's own kernel and cannot load kernel
+  modules from inside its container. `prereqs-linux.sh` checks the ones it
+  needs (overlay, br_netfilter, vxlan, nf_conntrack, and nf_tables or
+  iptables). With `--install` it loads those that are there and has them
+  loaded at each start (`/etc/modules-load.d/gom-k3s.conf`). A small cloud or
+  VM kernel may not have one at all; the script then names the kernel package
+  to install.
+
+Linux is the least tested of the three: the stack has not been installed end
+to end on it.
 
 ### 1. The stack file
 
@@ -526,6 +561,8 @@ podman machine start
 podman start gom-registry k3s
 podman start gom-runner
 ```
+
+On Linux leave out the first line and use `sudo` for the other two.
 
 The runner goes last: it shares the k3s container's network, which is how a
 deploy reaches Argo CD at its `.localhost` address. If you ever restart

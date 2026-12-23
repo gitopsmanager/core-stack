@@ -83,7 +83,13 @@ WORK_DIR="${GOM_K3S_WORK_DIR:-$HOME/.gom-k3s}"
 # The k3s of this release. The release build reads the version from
 # this line for the release's image list (release/<name>/images.txt).
 K3S_IMAGE="docker.io/rancher/k3s:v1.36.5-k3s1"
-RUNNER_IMAGE="ghcr.io/gitopsmanager/runner:2026.11.30"
+# The runner's image is not pinned here: a copy of this script can be much
+# older than GitHub lets a runner be (it stops giving jobs to a runner 30 days
+# after a newer one is released), and old builds of the image are deleted. So
+# the newest build is looked up when a runner is made (find_runner_image).
+# --runner-image names one instead.
+RUNNER_IMAGE=""
+RUNNER_IMAGE_REPO="ghcr.io/gitopsmanager/runner"
 
 usage() {
   cat <<'USAGE'
@@ -141,10 +147,9 @@ asks nothing of Azure.
                       trusted list. The certificate is made all the same, and
                       the browser warns at each address.
 
-  --image-cache       Accepted and ignored: the image cache is always used.
-                      Images come from the local registry gom-registry first,
-                      and from their own registry only when it does not have
-                      them. Fill it before this: image-cache.sh fill
+  The image cache is always used: images come from the local registry
+  gom-registry first, and from their own registry only when it does not have
+  them. Fill it before this: image-cache.sh fill
 
   --cluster <name>    The cluster's name (default: k3s-local). The stack file
                       stacks/<name>.json must use the same name.
@@ -156,7 +161,8 @@ asks nothing of Azure.
                       GOM_K3S_WORK_DIR).
   --k3s-image <image> Default: docker.io/rancher/k3s:v1.36.5-k3s1
   --runner-image <image>
-                      Default: ghcr.io/gitopsmanager/runner:2026.11.30
+                      Default: the newest build of ghcr.io/gitopsmanager/runner,
+                      looked up when the runner is made.
   -h, --help          This text.
 
 Needs: git, podman (a rootful machine), kubectl, helm, terraform 1.11 or newer,
@@ -182,7 +188,6 @@ while [[ $# -gt 0 ]]; do
     --yes)                ASSUME_YES="true"; shift ;;
     --renew-headlamp)     RENEW_HEADLAMP="true"; shift ;;
     --no-trust)           NO_TRUST="true"; shift ;;
-    --image-cache)        IMAGE_CACHE="true"; shift ;;
     --identity-bootstrap) need_value "$1" "${2:-}"; IDENTITY_BOOTSTRAP="$2"; shift 2 ;;
     --app-secret-file)    need_value "$1" "${2:-}"; APP_SECRET_FILE="$2"; shift 2 ;;
     --replace-app)        REPLACE_APP="true"; shift ;;
@@ -267,6 +272,42 @@ PROBLEMS=""
 K3S_EXISTS="false"
 add_problem() { PROBLEMS="${PROBLEMS}${PROBLEMS:+
 }  - $1"; }
+
+# The newest build of the runner image: the newest <YYYY.MM.DD> tag the
+# registry lists (runner-images tags every build with its date and has no
+# "latest"). The registry is public, so this needs no sign-in. Sets
+# RUNNER_IMAGE, or RUNNER_IMAGE_PROBLEM and fails. Does nothing when
+# --runner-image gave one, or when it has already been found.
+RUNNER_IMAGE_PROBLEM=""
+find_runner_image() {
+  [[ -z "$RUNNER_IMAGE" ]] || return 0
+  local found
+  if found=$(python3 - "$RUNNER_IMAGE_REPO" <<'PY' 2>&1
+import json, re, sys, urllib.request
+host, _, name = sys.argv[1].partition("/")
+def get(url, token=None):
+    request = urllib.request.Request(url)
+    if token:
+        request.add_header("Authorization", "Bearer " + token)
+    with urllib.request.urlopen(request, timeout=30) as answer:
+        return json.load(answer)
+try:
+    token = get(f"https://{host}/token?scope=repository:{name}:pull")["token"]
+    tags = get(f"https://{host}/v2/{name}/tags/list?n=1000", token).get("tags") or []
+except Exception as problem:
+    sys.exit(f"{host} did not answer: {problem}")
+dated = sorted(tag for tag in tags if re.fullmatch(r"\d{4}\.\d{2}\.\d{2}", tag))
+if not dated:
+    sys.exit(f"{host} lists no dated build of {name}")
+print(dated[-1])
+PY
+  ); then
+    RUNNER_IMAGE="$RUNNER_IMAGE_REPO:$found"
+  else
+    RUNNER_IMAGE_PROBLEM="The newest runner image could not be looked up ($found). Check the internet connection and run this again, or name an image with --runner-image <image>."
+    return 1
+  fi
+}
 
 command -v git >/dev/null 2>&1 || error "git was not found on the PATH."
 
@@ -484,18 +525,12 @@ done
 # The stack file names this cluster to the install workflow.
 if [[ ! -f "$REPO_ROOT/stacks/$CLUSTER.json" ]]; then
   warn "There is no stacks/$CLUSTER.json in this checkout. The install workflow needs one in your core-stack repo."
-else
-  # What the stack file asks for and this run does not give it. Read from
-  # this checkout: the install reads the copy in your core-stack repo.
-  stack_wants() {
-    python3 -c 'import json,sys
-try: v=json.load(open(sys.argv[1],encoding="utf-8")).get(sys.argv[2])
-except Exception: sys.exit(2)
-sys.exit(0 if v is True else 1)' "$(native_path "$REPO_ROOT/stacks/$CLUSTER.json")" "$1" 2>/dev/null
-  }
-  if [[ "$IMAGE_CACHE" != "true" ]] && stack_wants install_example_app; then
-    add_problem "stacks/$CLUSTER.json has \"install_example_app\": true, and that needs --image-cache: the example app's image is loaded into the registry $REGISTRY_CONTAINER. Run image-cache.sh fill and add --image-cache, or set it to false."
-  fi
+fi
+
+# The runner's image, looked up now when a runner is certain to be made, so a
+# failed lookup stops here and not after the cluster is up.
+if ! podman container exists "$RUNNER_CONTAINER" 2>/dev/null; then
+  if find_runner_image; then success "Runner image: $RUNNER_IMAGE"; else add_problem "$RUNNER_IMAGE_PROBLEM"; fi
 fi
 
 # The image cache: running, on the cluster's network, and not empty.
@@ -1034,6 +1069,9 @@ if [[ "$RUNNER_KEPT" == "true" ]]; then
     warn "The runner container is already there, but its log does not show it listening for jobs. If the install's jobs stay queued, remove it (podman rm --force $RUNNER_CONTAINER) and run this again."
   fi
 else
+  # A runner that was there when the checks ran is being made again (k3s
+  # was): its image is looked up here.
+  find_runner_image || error "$RUNNER_IMAGE_PROBLEM"
   echo ""
   echo "  The runner has to be registered on $CORE_STACK_REPO, and only you can"
   echo "  allow that. GitHub's \"New self-hosted runner\" page opens (you need"
@@ -1070,8 +1108,15 @@ else
         error "The runner did not come online in 3 minutes. Its last lines are above."
       fi
       # Its container ended. A refused code is the usual reason, and the
-      # runner's own lines say so.
-      podman logs --tail 6 "$RUNNER_CONTAINER" 2>&1 | sed 's/^/       | /' || true
+      # runner's own lines say so: GitHub's answer to the registration (Http
+      # response code: NotFound, Forbidden, Unauthorized ...). Anything else
+      # is the runner itself failing to start, which a new code cannot fix.
+      RUNNER_LAST="$(podman logs --tail 30 "$RUNNER_CONTAINER" 2>&1 || true)"
+      if ! grep -qiE 'Http response code|runner-registration|registration token|NotFound|Forbidden|Unauthorized' <<<"$RUNNER_LAST"; then
+        tail -n 20 <<<"$RUNNER_LAST" | sed 's/^/       | /' >&2
+        error "The runner stopped before it registered, and its lines above do not say GitHub refused the code: the runner itself did not start. The image is $RUNNER_IMAGE on $(podman info --format '{{.Host.Arch}}' 2>/dev/null || echo 'an unknown architecture'). To try another image: --runner-image <image>."
+      fi
+      tail -n 6 <<<"$RUNNER_LAST" | sed 's/^/       | /'
       echo "       GitHub did not accept that code for $CORE_STACK_REPO. It may be over an hour old, copied in part, or from another repo's page."
     fi
     if (( attempt < RUNNER_TRIES )); then
@@ -1111,13 +1156,8 @@ if [[ "$IMAGE_CACHE" == "true" ]]; then
 fi
 echo " Argo CD:      user admin; password in the Secret $CLUSTER-argocd-admin-secret,"
 echo "               namespace $SECRETS_NAMESPACE. Deploys read it there."
-if [[ "$IMAGE_CACHE" == "true" ]]; then
-  echo " Example app:  on when the stack file has \"install_example_app\": true;"
-  echo "               then https://$CLUSTER-python-hello-python-hello.$DNS_ZONE"
-else
-  echo " Example app:  needs --image-cache (its image is loaded into $REGISTRY_CONTAINER)."
-  echo "               Set \"install_example_app\": false in the stack file."
-fi
+echo " Example app:  on when the stack file has \"install_example_app\": true;"
+echo "               then https://$CLUSTER-python-hello-python-hello.$DNS_ZONE"
 if [[ "$SKIP_HEADLAMP" == "true" ]]; then
   echo " Headlamp:     off in the stack file (\"install_headlamp\": false)."
 else
