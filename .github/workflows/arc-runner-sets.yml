@@ -226,6 +226,7 @@ jobs:
           sparse-checkout: |
             tools
             components/arc-runner-sets
+            .github/actions/local-cd-token
           persist-credentials: false
 
       - name: Where the CD repo is
@@ -237,14 +238,56 @@ jobs:
           echo "owner=${CD_REPO%%/*}" >> "$GITHUB_OUTPUT"
           echo "name=${CD_REPO#*/}" >> "$GITHUB_OUTPUT"
 
+      # The CD repo is written as the CD App: cd_app_client_id and the secret
+      # cd_app_private_key. When they are not passed and the runner says which
+      # cloud it is in (GOM_CLOUD), the App is read from that cloud's secret
+      # store instead (global-cd-repo-secret), as install-component.yml does.
+      - name: Check how to reach the CD repo
+        id: cd-how
+        env:
+          HAS_CLIENT: ${{ inputs.cd_app_client_id != '' }}
+          HAS_KEY: ${{ secrets.cd_app_private_key != '' }}
+        run: |
+          if [ "$HAS_CLIENT" = true ] && [ "$HAS_KEY" = true ]; then
+            echo "how=secret" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          case "${GOM_CLOUD:-}" in
+            gcp|aws|azure)
+              echo "No CD App key was passed: the CD App is read from the secret store of the runner's cloud ($GOM_CLOUD)."
+              echo "how=store" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "::error::The CD repo is written as the CD App: cd_app_client_id and the secret cd_app_private_key are required. (A runner that sets GOM_CLOUD reads the App from its cloud's secret store, global-cd-repo-secret, instead; this runner does not.)"
+              exit 1 ;;
+          esac
+
       - name: Token for the CD repo
-        id: cd-token
+        id: cd-token-app
+        if: steps.cd-how.outputs.how == 'secret'
         uses: actions/create-github-app-token@v3
         with:
           client-id: ${{ inputs.cd_app_client_id }}
           private-key: ${{ secrets.cd_app_private_key }}
           owner: ${{ steps.cd.outputs.owner }}
           repositories: ${{ steps.cd.outputs.name }}
+
+      - name: Token for the CD repo (from the secret store)
+        id: cd-token-store
+        if: steps.cd-how.outputs.how == 'store'
+        uses: ./core-stack/.github/actions/local-cd-token
+        with:
+          repository: ${{ steps.cd.outputs.name }}
+
+      # One name for the token, whichever step made it. Both are masked.
+      - name: The CD repo's token
+        id: cd-token
+        env:
+          FROM_APP: ${{ steps.cd-token-app.outputs.token }}
+          FROM_STORE: ${{ steps.cd-token-store.outputs.token }}
+        run: |
+          token="${FROM_APP:-$FROM_STORE}"
+          [ -n "$token" ] || { echo "::error::No token for the CD repo was made."; exit 1; }
+          echo "token=$token" >> "$GITHUB_OUTPUT"
 
       - name: Check out the CD repo
         uses: actions/checkout@v7

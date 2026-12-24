@@ -2,14 +2,19 @@
 # SPDX-License-Identifier: Apache-2.0
 name: local-cd-token
 description: >-
-  On a local test cluster's runner (GOM_LOCAL_CLUSTER=true): a token for the
-  CD repo, as the CD App the cluster's setup stored in the cluster's own secret
-  store. The App's key never goes to GitHub: it is read from the Secret
-  global-cd-repo-secret in the namespace the runner names in
+  A token for the CD repo, as the CD App a setup stored where the runner can
+  read it, so the App's key never goes to GitHub. On a local test cluster's
+  runner (GOM_LOCAL_CLUSTER=true) that is the cluster's own secret store: the
+  Secret global-cd-repo-secret in the namespace the runner names in
   GOM_LOCAL_SECRETS_NAMESPACE, through the kubeconfig the runner was given
-  (GOM_LOCAL_KUBECONFIG), kept in a file in the job's temp folder while it
-  signs, and deleted. Only the token, good for an hour and for that one repo,
-  leaves this step, masked in the log.
+  (GOM_LOCAL_KUBECONFIG). On a runner in a cloud that says which (GOM_CLOUD:
+  gcp, aws or azure) it is that cloud's secret store, read as the runner's own
+  identity: global-cd-repo-secret in Google Secret Manager
+  (GOM_SECRETS_PROJECT), /EKSManager/global-cd-repo-secret in AWS Secrets
+  Manager (GOM_SECRETS_REGION) or global-cd-repo-secret in the Key Vault
+  GOM_KEY_VAULT names. The key is kept in a file in the job's temp folder
+  while it signs, and deleted. Only the token, good for an hour and for that
+  one repo, leaves this step, masked in the log.
 
 inputs:
   repository:
@@ -39,7 +44,7 @@ runs:
           --config - --request DELETE --header "Accept: application/vnd.github+json" \
           "https://api.github.com/installation/token" || true
 
-    - name: Token for the CD repo, from the cluster's secret store
+    - name: Token for the CD repo, from the secret store
       id: mint
       if: inputs.revoke == ''
       shell: bash
@@ -47,34 +52,81 @@ runs:
         REPOSITORY: ${{ inputs.repository }}
       run: |
         set -euo pipefail
-        [ "${GOM_LOCAL_CLUSTER:-}" = "true" ] \
-          || { echo "::error::local-cd-token is only for a local test cluster's runner (GOM_LOCAL_CLUSTER=true)."; exit 1; }
-        [ -n "${GOM_LOCAL_KUBECONFIG:-}" ] && [ -f "$GOM_LOCAL_KUBECONFIG" ] \
-          || { echo "::error::The runner has no kubeconfig (GOM_LOCAL_KUBECONFIG), so the CD App cannot be read from the cluster."; exit 1; }
+        if [ "${GOM_LOCAL_CLUSTER:-}" = "true" ]; then
+          how=local
+          [ -n "${GOM_LOCAL_KUBECONFIG:-}" ] && [ -f "$GOM_LOCAL_KUBECONFIG" ] \
+            || { echo "::error::The runner has no kubeconfig (GOM_LOCAL_KUBECONFIG), so the CD App cannot be read from the cluster."; exit 1; }
+        else
+          case "${GOM_CLOUD:-}" in
+            gcp|aws|azure) how=cloud ;;
+            *) echo "::error::local-cd-token is for a local test cluster's runner (GOM_LOCAL_CLUSTER=true) or a runner in a cloud that says which (GOM_CLOUD: gcp, aws or azure). This runner is neither."; exit 1 ;;
+          esac
+        fi
         [[ "$REPOSITORY" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::repository '$REPOSITORY' is not a repo name."; exit 1; }
-        for tool in kubectl openssl curl python3; do
+        tools=(openssl curl python3)
+        [ "$how" = cloud ] || tools+=(kubectl)
+        for tool in "${tools[@]}"; do
           command -v "$tool" >/dev/null 2>&1 || { echo "::error::$tool is not on the runner."; exit 1; }
         done
-        namespace="${GOM_LOCAL_SECRETS_NAMESPACE:-gom-local-secrets}"
         secret="global-cd-repo-secret"
 
         work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/cd-app.XXXXXX")
         chmod 700 "$work"
         trap 'rm -rf "$work"' EXIT
 
-        # Decoded twice: Kubernetes shows a Secret's value as base64, and the
-        # stored value is base64 itself, as the cloud secret stores hold it.
-        read_value() {
-          kubectl --kubeconfig "$GOM_LOCAL_KUBECONFIG" get secret "$secret" --namespace "$namespace" \
-            --output "jsonpath={.data.data\.$1}" | base64 -d | base64 -d
-        }
+        if [ "$how" = cloud ]; then
+          # The cloud's secret store, as the runner's own identity. The stored
+          # value is held in a variable only: {"data":{"githubAppID":"<base64>",...}}.
+          case "$GOM_CLOUD" in
+            gcp)
+              where="Google Secret Manager${GOM_SECRETS_PROJECT:+, project $GOM_SECRETS_PROJECT}"
+              hint="The bootstrap's scripts/create-apps.sh puts it there, and the runner's service account needs to read it."
+              command -v gcloud >/dev/null 2>&1 || { echo "::error::gcloud is not on the runner."; exit 1; }
+              project_flags=()
+              [ -n "${GOM_SECRETS_PROJECT:-}" ] && project_flags=(--project "$GOM_SECRETS_PROJECT")
+              stored=$(gcloud secrets versions access latest --secret "$secret" "${project_flags[@]}" 2>/dev/null || true) ;;
+            aws)
+              where="AWS Secrets Manager (/EKSManager/$secret)"
+              hint="The runner's role needs secretsmanager:GetSecretValue on it."
+              command -v aws >/dev/null 2>&1 || { echo "::error::aws is not on the runner."; exit 1; }
+              region_flags=()
+              [ -n "${GOM_SECRETS_REGION:-}" ] && region_flags=(--region "$GOM_SECRETS_REGION")
+              stored=$(aws secretsmanager get-secret-value --secret-id "/EKSManager/$secret" --query SecretString --output text "${region_flags[@]}" 2>/dev/null || true) ;;
+            azure)
+              where="the Key Vault ${GOM_KEY_VAULT:-}"
+              hint="The runner's managed identity needs Key Vault Secrets User on the vault."
+              [ -n "${GOM_KEY_VAULT:-}" ] || { echo "::error::The runner does not say which vault: set GOM_KEY_VAULT on the runner to the shared services Key Vault's name."; exit 1; }
+              command -v az >/dev/null 2>&1 || { echo "::error::az is not on the runner."; exit 1; }
+              if ! az account show >/dev/null 2>&1; then
+                id_flags=()
+                [ -n "${AZURE_CLIENT_ID:-}" ] && id_flags=(--client-id "$AZURE_CLIENT_ID")
+                az login --identity "${id_flags[@]}" --allow-no-subscriptions --output none 2>/dev/null || true
+              fi
+              stored=$(az keyvault secret show --vault-name "$GOM_KEY_VAULT" --name "$secret" --query value --output tsv 2>/dev/null || true) ;;
+          esac
+          [ -n "$stored" ] || { echo "::error::Could not read the secret $secret in $where. $hint Or pass the App's key as the secret cd_app_private_key, with cd_app_client_id."; exit 1; }
+          read_value() {
+            printf '%s' "$stored" | python3 -c 'import base64, json, sys; sys.stdout.write(base64.b64decode(json.load(sys.stdin)["data"][sys.argv[1]]).decode())' "$1"
+          }
+        else
+          namespace="${GOM_LOCAL_SECRETS_NAMESPACE:-gom-local-secrets}"
+          where="the namespace $namespace"
+          hint="The cluster's setup (examples/k3s/setup.sh) puts it there."
+          # Decoded twice: Kubernetes shows a Secret's value as base64, and the
+          # stored value is base64 itself, as the cloud secret stores hold it.
+          read_value() {
+            kubectl --kubeconfig "$GOM_LOCAL_KUBECONFIG" get secret "$secret" --namespace "$namespace" \
+              --output "jsonpath={.data.data\.$1}" | base64 -d | base64 -d
+          }
+        fi
         app_id=$(read_value githubAppID) \
-          || { echo "::error::Could not read the Secret $secret in the namespace $namespace. The cluster's setup (examples/k3s/setup.sh) puts it there."; exit 1; }
+          || { echo "::error::Could not read the Secret $secret in $where. $hint"; exit 1; }
         installation_id=$(read_value githubAppInstallationID || true)
         [[ "$app_id" =~ ^[0-9]+$ && "$installation_id" =~ ^[0-9]+$ ]] \
-          || { echo "::error::The Secret $secret in the namespace $namespace has no App id or installation id."; exit 1; }
+          || { echo "::error::The Secret $secret in $where has no App id or installation id."; exit 1; }
         ( umask 077; read_value githubAppPrivateKey > "$work/app.pem" )
-        [ -s "$work/app.pem" ] || { echo "::error::The Secret $secret in the namespace $namespace has no private key."; exit 1; }
+        [ -s "$work/app.pem" ] || { echo "::error::The Secret $secret in $where has no private key."; exit 1; }
+        unset stored
 
         # The App signs in with a short JWT (RS256) and asks for a token for
         # its installation, narrowed to the one repo.
@@ -102,4 +154,4 @@ runs:
         [ -n "$token" ] || { echo "::error::GitHub's answer held no token."; exit 1; }
         echo "::add-mask::$token"
         echo "token=$token" >> "$GITHUB_OUTPUT"
-        echo "The CD repo token was made as the App in the Secret $secret, namespace $namespace."
+        echo "The CD repo token was made as the App in the Secret $secret, in $where."

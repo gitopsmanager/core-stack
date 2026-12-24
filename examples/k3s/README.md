@@ -413,7 +413,8 @@ the cluster's own secret store (the Secret `global-cd-repo-secret` in
 `gom-local-secrets`), and the workflows, which run on the runner on your PC,
 read them there each time they write to your CD repo. On a real cluster the
 App is `cd_app_client_id` in the stack file and its key is an Actions secret,
-`CD_APP_PRIVATE_KEY`; a local cluster has neither.
+`CD_APP_PRIVATE_KEY`, or it is read from the cloud's secret store by a runner
+that has it there; a local cluster has neither.
 
 ### 4. Install the stack
 

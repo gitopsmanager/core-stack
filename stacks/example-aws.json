@@ -3,7 +3,6 @@
   "cluster": "example-aws",
   "cloud": "aws",
   "environment": "dev",
-  "runs_on": "codebuild-client-create-cluster-runner",
   "aws_region": "eu-west-1",
   "dns_zone": "use-dev.client.example.com",
   "zone_prefix": "use-dev",

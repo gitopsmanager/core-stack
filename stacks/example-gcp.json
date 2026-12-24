@@ -1,9 +1,8 @@
 {
-  "$comment": "Copyright (c) 2026 GitOps Manager, S.L. SPDX-License-Identifier: Apache-2.0 -- A GKE cluster's settings for install-core-stack.yml; copy to stacks/<cluster>.json. Identities through GKE Workload Identity: roles granted to the Kubernetes service accounts, or the optional Google service accounts below.",
+  "$comment": "Copyright (c) 2026 GitOps Manager, S.L. SPDX-License-Identifier: Apache-2.0 -- A GKE cluster's settings for install-core-stack.yml; copy to stacks/<cluster>.json. Identities through GKE Workload Identity: roles granted to the Kubernetes service accounts, or the optional Google service accounts below. install_example_app deploys the example app last: its image is built on GitHub's runner into a file, and the cluster's runner (runs_on) pushes it to example_app_registry as its own identity and deploys it; that registry is the Artifact Registry repository gkemanager-bootstrap's setup.sh makes in the shared services project. Take the three keys out to skip it. There is no cd_app_client_id: the runner gkemanager-bootstrap makes reads the CD App from Secret Manager (global-cd-repo-secret, stored by its scripts/create-apps.sh). With other runners, add cd_app_client_id and the secret CD_APP_PRIVATE_KEY.",
   "cluster": "example-gcp",
   "cloud": "gcp",
   "environment": "dev",
-  "runs_on": "gom-gcp-long",
   "gcp_project": "client-dev",
   "gcp_location": "europe-west1",
   "dns_zone": "gce-dev.client.example.com",
@@ -12,7 +11,9 @@
   "dns_zone_type": "private",
   "gcp_secrets_project": "client-shared",
   "cd_repo": "<your-org>/continuous-deployment",
-  "cd_app_client_id": "Iv23liExampleClient0",
   "github_org": "client",
-  "install_eck": false
+  "install_eck": false,
+  "install_example_app": true,
+  "example_app_push": "file",
+  "example_app_registry": "europe-west1-docker.pkg.dev/client-shared/gitopsmanager"
 }

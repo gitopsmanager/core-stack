@@ -19,7 +19,7 @@ a missing required value, and a value of the wrong type. Writes the result as
 one JSON object: to GITHUB_OUTPUT as `config` in a workflow, else to stdout.
 
   python3 tools/resolve_stack.py --cluster use-dev-eks1 [--bootstrap-outputs F]
-      [--config '{"install_eck": false}'] [--runner LABEL]
+      [--config '{"install_eck": false}'] [--expect-cloud CLOUD]
       [--repo owner/name --ref SHA]
 """
 import argparse
@@ -53,6 +53,10 @@ REQUIRED = ["runs_on", "cloud", "environment", "cluster", "dns_zone", "zone_pref
 # local: a local test cluster (k3s on the person's own PC, examples/k3s). It
 # has no cloud: its jobs run on its own runner (gom-local), and the CD App is
 # read from the cluster's own secret store, so no cd_app_client_id is asked.
+# A cloud cluster may leave cd_app_client_id out too: with no App passed, a
+# runner that says which cloud it is in (GOM_CLOUD) reads the App from that
+# cloud's secret store, and a runner that does not fails with a message that
+# says so (install-component.yml).
 CLOUDS = ("aws", "azure", "gcp", "local")
 
 
@@ -82,7 +86,9 @@ def main():
                    help="core-stack.yml's inputs")
     p.add_argument("--bootstrap-outputs", default="", help="clusters/<cluster>.outputs.json from the bootstrap repo")
     p.add_argument("--config", default="", help="a JSON object that overrides the files")
-    p.add_argument("--runner", default="", help="runs_on when the stack file doesn't say (default gom-<cloud>-long)")
+    p.add_argument("--expect-cloud", default="",
+                   help="the cloud the run was started for (its first job is already on that cloud's runner); "
+                        "empty or auto: whatever the stack file says")
     p.add_argument("--repo", default="", help="core_stack_repo (default: this repo, in a workflow)")
     p.add_argument("--ref", default="", help="core_stack_ref (default: this commit, in a workflow)")
     a = p.parse_args()
@@ -146,14 +152,19 @@ def main():
     cfg["cluster"] = cfg.get("cluster") or a.cluster
     if cfg["cluster"] != a.cluster:
         fail(f"{stack_path}: 'cluster' is {cfg['cluster']!r}, not {a.cluster!r}")
-    # The cloud's long-job runners unless the stack file or --runner says:
-    # every runner label names its cloud (gom-aws-long, gom-azure-long ...).
-    # A local cluster has one runner of its own, gom-local.
-    if not cfg.get("runs_on"):
-        if cfg.get("cloud") == "local":
-            cfg["runs_on"] = "gom-local"
-        else:
-            cfg["runs_on"] = a.runner or (f"gom-{cfg['cloud']}-long" if cfg.get("cloud") else "")
+    if a.expect_cloud not in ("", "auto") and cfg.get("cloud") != a.expect_cloud:
+        fail(f"The run was started with cloud {a.expect_cloud!r}, but {stack_path} says "
+             f"{cfg.get('cloud')!r}: start it again with the stack file's cloud (or auto)")
+    # The runner's name is fixed by the cloud, and is not a setting: the
+    # cloud's long-job runner (gom-aws-long, gom-azure-long, gom-gcp-long), or
+    # gom-local, the one runner of a local test cluster. A file that still
+    # names it is accepted; one that names another is refused.
+    if cfg.get("cloud") in CLOUDS:
+        fixed = "gom-local" if cfg["cloud"] == "local" else f"gom-{cfg['cloud']}-long"
+        if cfg.get("runs_on") not in (None, "", fixed):
+            fail(f"'runs_on' is {cfg['runs_on']!r}, but the runner's name is fixed ({fixed}) and is no longer "
+                 f"a setting: remove the key from {stack_path} (and from the run's config)")
+        cfg["runs_on"] = fixed
     repo = a.repo or os.environ.get("GITHUB_REPOSITORY", "")
     ref = a.ref or os.environ.get("GITHUB_SHA", "")
     if repo:
@@ -166,8 +177,6 @@ def main():
     missing = [k for k in REQUIRED + ["core_stack_repo", "core_stack_ref"] if not cfg.get(k)]
     if missing:
         fail(f"missing: {', '.join(missing)} (set them in {stack_path})")
-    if cfg["cloud"] != "local" and not cfg.get("cd_app_client_id"):
-        fail(f"cd_app_client_id is required: the CD repo is written as the CD App (set it in {stack_path})")
     if cfg["cloud"] == "gcp":
         gmiss = [k for k in ("gcp_project", "gcp_location") if not cfg.get(k)]
         if gmiss:

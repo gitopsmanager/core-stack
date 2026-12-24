@@ -233,10 +233,33 @@ following that repo's README.
 
 Then come back here: put the cluster's settings in `stacks/<cluster>.json`
 in your copy (see [`stacks/README.md`](stacks/README.md) and the examples)
-and run **install-core-stack** with the cluster's name.
+and run **install-core-stack** with the cluster's name, and `cloud` set to
+the cluster's cloud: every job of the run is then on that cloud's runner
+(`gom-gcp-long` on Google Cloud; the name is fixed).
 
-The install needs a runner that can reach the cluster. How the open-source
-path gets one on the clouds is still being decided.
+The install needs a runner that can reach the cluster, and on a cloud that
+means a runner inside the cluster's network. The bootstrap repos are where
+you get one, with the cluster:
+
+- **Google Cloud:** [`gkemanager-bootstrap`](https://github.com/gitopsmanager/gkemanager-bootstrap)
+  can make everything from nothing, as a try-out: one network, a NAT, a DNS
+  resolver, and one always-on runner (a Cloud Run worker pool instance,
+  labels `gom-gcp-long` and `gom-gcp-adhoc`) that creates the cluster,
+  installs this stack and deploys the example app. Its README is the
+  walkthrough. It needs a GitHub organization (the runner registers on the
+  organization, as a GitHub App) and some form of VPN into the network to
+  open what the cluster serves. Not yet run end to end.
+- **AWS and Azure:** the same shape is planned (a CodeBuild runner on AWS, a
+  Container Apps job on Azure) and not built yet. Until then, bring a
+  self-hosted runner of your own in the cluster's network, registered with
+  the label `gom-aws-long` or `gom-azure-long`: the name is fixed.
+
+That one runner is the whole of it: one job at a time, a slow start, and one
+broad identity. Runners that scale, and identities split by task, are part of
+the subscription. The two scripts the runner runs are here, under
+[`terraform/runners-scripts`](terraform/runners-scripts): `register.sh`
+registers a one-job runner as the GitHub App, and `run-runner.sh` runs that
+one job and exits.
 
 On a cloud cluster, signing in to Headlamp gives no access until you bind
 your Entra users or groups to a Kubernetes role. On k3s every signed-in user
@@ -408,6 +431,9 @@ upstream object the wrapper replaces is listed in the component's
 The CD repo is reached with a GitHub App: `cd_app_client_id` and the secret
 `cd_app_private_key` (contents and pull requests read and write). Argo CD
 reads it with the same App's fields, from the stored `global-cd-repo-secret`.
+When neither is passed and the runner says which cloud it is in (`GOM_CLOUD`:
+`gcp`, `aws` or `azure`), the workflows read the App from that same stored
+secret, as the runner's own identity, and no key is kept on GitHub.
 
 This stack requires a GitHub App. There is no token option.
 

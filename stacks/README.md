@@ -20,17 +20,18 @@ skipped, for notes.
 
 | Group | Keys |
 |---|---|
-| **Always** | `cloud` (`aws`, `azure` or `gcp`; `local` for a test cluster on your own PC, below), `environment`, `dns_zone`, `zone_prefix`, `cd_repo`, `cd_app_client_id`. `runs_on` is optional: the cloud's long-job runners, `gom-<cloud>-long`, unless the stack file or the repository variable `CORE_STACK_RUNNER` names another |
+| **Always** | `cloud` (`aws`, `azure` or `gcp`; `local` for a test cluster on your own PC, below), `environment`, `dns_zone`, `zone_prefix`, `cd_repo`. The file names no runner: the name is fixed by the cloud, `gom-<cloud>-long` (`gom-aws-long`, `gom-azure-long`, `gom-gcp-long`), and `gom-local` for a local test cluster. A file that names another in `runs_on` is refused. To keep the run's first job off GitHub's own runner too, start `install-core-stack` with `cloud` set to the cluster's cloud |
 | **Signing in** | AWS: `aws_region`, and `aws_role_arn` to assume one. Azure: `azure_client_id`, `azure_tenant_id`, `azure_subscription_id`, `azure_resource_group`. Google Cloud: `gcp_project`, `gcp_location`, and with `gcp_auth: oidc` `gcp_workload_identity_provider`, `gcp_service_account` |
 | **Secrets** | AWS: `secrets_region`, `secrets_role_arn`. Azure: `key_vault_name`, `eso_client_id`. Google Cloud: `gcp_secrets_project`, optionally `gcp_eso_service_account` |
 | **AWS load balancer** | `vpc_id`, `webhook_ca_bundle`, `nlb_subnets`, `nlb_security_group` (filled from the create's record when there is one) |
 | **Azure / Google Cloud load balancer** | `load_balancer_ip` (required on Azure, optional on Google Cloud) |
 | **DNS** | AWS: `external_dns_role_arn` (IRSA only). Azure: `dns_zone_subscription_id`, `dns_zone_resource_group`, `dns_zone_type`, `external_dns_client_id`. Google Cloud: `dns_zone_project`, `dns_zone_type`, optionally `gcp_external_dns_service_account` |
 | **Headlamp sign-in** | `oidc_client_id`, `oidc_issuer_url`, `oidc_scopes`, `oidc_use_access_token`, `oidc_secret_store` |
-| **CD repo access** | The GitHub App in `cd_app_client_id`, secret `CD_APP_PRIVATE_KEY` (contents and pull requests read and write). A GitHub App is required, and there is no token option |
+| **CD repo access** | The GitHub App in `cd_app_client_id`, secret `CD_APP_PRIVATE_KEY` (contents and pull requests read and write). Leave both out when the cluster's runner holds the App in its cloud's secret store: a runner that says which cloud it is in (`GOM_CLOUD`; the one gkemanager-bootstrap makes does) reads `global-cd-repo-secret` there as its own identity, and no key is kept on GitHub. The create's record (`BOOTSTRAP_REPO`) is then not read, so the stack file gives the cluster's values. A GitHub App is required, and there is no token option |
 | **Commits** | Every write goes through a pull request that is squash-merged (gitopsmanager/Auto-Commit-Squash-Merge), so concurrent changes are merged, never overwritten. The CD App needs **Pull requests: write** as well as Contents (k8s-deploy's commits need it too) |
 | **Runners** | `github_org`, `deploy_runner_name`, `runner_group` |
 | **What to install** | `install_headlamp`, `install_argo_workflows`, `install_redisinsight`, `install_arc`, `install_eck`, `install_metrics_server`, `install_aks_node_termination_handler`, `install_node_pool_operator` (`true` / `false`) |
+| **Example app** | `install_example_app` (`true` / `false`, default `false`): deploys [python-hello](https://github.com/gitopsmanager/python-hello) last, to show a build and a deploy working. `example_app_push`: `file` (the default) builds the image on GitHub's runner into a file, and the cluster's runner pushes it to `example_app_registry` and deploys it; that runner signs in to an Artifact Registry, ECR or ACR registry as its own identity, which needs push rights there. `example_app_registry` is the registry the cluster pulls from, e.g. `europe-west1-docker.pkg.dev/<shared project>/gitopsmanager`. Argo CD's admin password is read from the cloud's secret store by the runner; the secret named in `argocd_password_secret` (default `ARGOCD_PASSWORD`) is used instead when it is set |
 | **Node pool operator** | Azure: nothing to set for its identity: aksmanager-bootstrap's `bootstrap-cluster-identities.yml` makes it and writes its client ID to the vault, where the operator's settings read it. `aso_client_id` is only a record of it. Both clouds: `install_node_pool_operator`, once the operator's identity exists. See [`components/nodepools/README.md`](../components/nodepools/README.md) |
 
 ## Where values come from, later wins
@@ -58,8 +59,7 @@ no cloud, and its stack file says so. With `"cloud": "local"`:
   none is needed. Nothing is asked of AWS, Azure or Google Cloud
 - there is no `cd_app_client_id` and no `CD_APP_PRIVATE_KEY`: the GitHub App
   is read from the cluster's own secret store, on the cluster's own runner
-- `runs_on` is `gom-local`, the runner the setup registers, unless the file
-  names another
+- the runner is `gom-local`, the one the setup registers
 - what belongs to one cloud is not installed: the load balancer controller,
   the cluster autoscaler, the node pool operators
 

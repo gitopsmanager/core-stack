@@ -156,7 +156,6 @@ asks nothing of Azure.
   --dns-zone <zone>   Default: k3s.localhost. Web addresses are
                       https://<name>.<zone>.
   --zone-prefix <p>   Default: k3s. Names the certificate's Secret.
-  --runner-label <l>  Default: gom-local. The stack file's runs_on.
   --work-dir <dir>    Where the kubeconfig is written (default: ~/.gom-k3s, or
                       GOM_K3S_WORK_DIR).
   --k3s-image <image> Default: docker.io/rancher/k3s:v1.36.5-k3s1
@@ -194,7 +193,6 @@ while [[ $# -gt 0 ]]; do
     --cluster)            need_value "$1" "${2:-}"; CLUSTER="$2"; shift 2 ;;
     --dns-zone)           need_value "$1" "${2:-}"; DNS_ZONE="$2"; shift 2 ;;
     --zone-prefix)        need_value "$1" "${2:-}"; ZONE_PREFIX="$2"; shift 2 ;;
-    --runner-label)       need_value "$1" "${2:-}"; RUNNER_LABEL="$2"; shift 2 ;;
     --work-dir)           need_value "$1" "${2:-}"; WORK_DIR="$2"; shift 2 ;;
     --k3s-image)          need_value "$1" "${2:-}"; K3S_IMAGE="$2"; shift 2 ;;
     --runner-image)       need_value "$1" "${2:-}"; RUNNER_IMAGE="$2"; shift 2 ;;
@@ -211,7 +209,6 @@ REPO_RE='^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$'
 [[ "$CLUSTER" =~ ^[a-z0-9][a-z0-9-]*$ ]]         || error "--cluster '$CLUSTER' is not a cluster name."
 [[ "$DNS_ZONE" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || error "--dns-zone '$DNS_ZONE' is not a DNS name."
 [[ "$ZONE_PREFIX" =~ ^[a-z0-9][a-z0-9-]*$ ]]     || error "--zone-prefix '$ZONE_PREFIX' is not valid."
-[[ "$RUNNER_LABEL" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || error "--runner-label '$RUNNER_LABEL' is not valid."
 
 # --- Config ------------------------------------------------------------------
 SECRETS_NAMESPACE="gom-local-secrets"

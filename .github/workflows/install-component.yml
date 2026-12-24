@@ -347,10 +347,13 @@ jobs:
 
       # The CD repo is written as the CD App: a token for the CD repo alone.
       # On a cloud cluster the App is cd_app_client_id and the secret
-      # cd_app_private_key. On a local test cluster (its runner has
+      # cd_app_private_key. When they are not passed and the runner says which
+      # cloud it is in (GOM_CLOUD: gcp, aws or azure), the App is read from
+      # that cloud's secret store as the runner's own identity
+      # (global-cd-repo-secret, where the bootstrap put it): no key is kept on
+      # GitHub for it. On a local test cluster (its runner has
       # GOM_LOCAL_CLUSTER=true) the App is the one the cluster's setup stored
-      # in the cluster's own secret store: no key is kept on GitHub for it, and
-      # a key passed in is not used.
+      # in the cluster's own secret store, and a key passed in is not used.
       - name: Check how to reach the CD repo
         id: cd-how
         env:
@@ -362,8 +365,18 @@ jobs:
             echo "how=local" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          [ "$HAS_CLIENT" = true ] && [ "$HAS_KEY" = true ] || { echo "::error::The CD repo is written as the CD App: cd_app_client_id and the secret cd_app_private_key are required"; exit 1; }
-          echo "how=secret" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_CLIENT" = true ] && [ "$HAS_KEY" = true ]; then
+            echo "how=secret" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          case "${GOM_CLOUD:-}" in
+            gcp|aws|azure)
+              echo "No CD App key was passed: the CD App is read from the secret store of the runner's cloud ($GOM_CLOUD)."
+              echo "how=local" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "::error::The CD repo is written as the CD App: cd_app_client_id and the secret cd_app_private_key are required. (A runner that sets GOM_CLOUD reads the App from its cloud's secret store, global-cd-repo-secret, instead; this runner does not.)"
+              exit 1 ;;
+          esac
 
       - name: Token for the CD repo
         id: cd-token-app
@@ -375,7 +388,7 @@ jobs:
           owner: ${{ steps.plan.outputs.cd_owner }}
           repositories: ${{ steps.plan.outputs.cd_name }}
 
-      - name: Token for the CD repo (local test cluster)
+      - name: Token for the CD repo (from the secret store)
         id: cd-token-local
         if: steps.cd-how.outputs.how == 'local'
         uses: ./core-stack/.github/actions/local-cd-token
@@ -626,9 +639,9 @@ jobs:
             fi
           } >> "${SUMMARY_FILE:-$GITHUB_STEP_SUMMARY}"
 
-      # The local cluster's token is handed back when the job ends, as the
+      # The secret store's token is handed back when the job ends, as the
       # App token action does with its own.
-      - name: Hand back the CD repo's token (local test cluster)
+      - name: Hand back the CD repo's token (from the secret store)
         if: always() && steps.cd-token-local.outputs.token != ''
         uses: ./core-stack/.github/actions/local-cd-token
         with:

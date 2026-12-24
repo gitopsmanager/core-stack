@@ -15,13 +15,27 @@
 # The CD repo is written as the CD App: repository variable CD_APP_CLIENT_ID
 # and secret CD_APP_PRIVATE_KEY.
 # Repository variables: CD_APP_CLIENT_ID (the GitHub App that pushes to the CD repo,
-# and reads BOOTSTRAP_REPO), optionally BOOTSTRAP_REPO (owner/name) and
-# CORE_STACK_RUNNER (runs_on, when the stack file doesn't give it).
+# and reads BOOTSTRAP_REPO) and optionally BOOTSTRAP_REPO (owner/name).
+#
+# Runners. Their names are fixed: gom-<cloud>-long for a cloud (gom-gcp-long,
+# gom-aws-long, gom-azure-long) and gom-local for a local test cluster. Every
+# job that touches the cluster runs there. The first job only reads the stack
+# file, and `cloud` says where: on that cloud's runner too (gcp, aws, azure,
+# local: then nothing of the run is on a GitHub machine but the example app's
+# image build), or, with auto, on GitHub's own runner, which then reads the
+# cloud from the stack file.
 # Secret: CD_APP_PRIVATE_KEY, or the secret the stack file names in
 # cd_app_key_secret, for a cluster whose CD repo is written as another App.
 # A local test cluster (examples/k3s; its stack file says cloud "local") needs
 # neither: on its runner the App is read from the cluster's own secret store,
 # and a key passed here is not used.
+# A cloud cluster needs neither when its runner says which cloud it is in
+# (GOM_CLOUD) and holds the App in that cloud's secret store
+# (global-cd-repo-secret, where the bootstrap's Apps script put it): with no
+# CD_APP_PRIVATE_KEY here the component workflows read the App there, as the
+# runner's own identity. The create's record is then not read (that step runs
+# on GitHub's runner, which cannot reach the store): the stack file gives the
+# cluster's values.
 #
 # Last, and only when the stack file says install_example_app: the example app
 # (github.com/gitopsmanager/python-hello) is built and deployed through Argo CD,
@@ -44,6 +58,17 @@ on:
         description: "The cluster: its settings are stacks/<cluster>.json."
         required: true
         type: string
+      cloud:
+        description: "Where the cluster is. auto: read it from the stack file, on GitHub's own runner. Any other: run every job on that cloud's runner (it must match the stack file)."
+        required: false
+        type: choice
+        default: auto
+        options:
+          - auto
+          - local
+          - gcp
+          - aws
+          - azure
       config:
         description: Optional. A JSON object of settings that override the files.
         required: false
@@ -65,7 +90,9 @@ concurrency:
 
 jobs:
   resolve:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.cloud == 'local' && 'gom-local' || (inputs.cloud == 'gcp' || inputs.cloud == 'aws' || inputs.cloud == 'azure') && format('gom-{0}-long', inputs.cloud) || 'ubuntu-latest' }}
+    env:
+      HAS_CD_APP_KEY: ${{ secrets.CD_APP_PRIVATE_KEY != '' }}
     outputs:
       config: ${{ steps.resolve.outputs.config }}
       example_app: ${{ steps.resolve.outputs.example_app }}
@@ -84,9 +111,14 @@ jobs:
           echo "owner=${REPO%%/*}" >> "$GITHUB_OUTPUT"
           echo "name=${REPO#*/}" >> "$GITHUB_OUTPUT"
 
+      # Without the CD App's key on GitHub the record cannot be read here.
+      - name: No key for the bootstrap repo
+        if: ${{ vars.BOOTSTRAP_REPO != '' && env.HAS_CD_APP_KEY != 'true' }}
+        run: echo "::notice::BOOTSTRAP_REPO is set but there is no secret CD_APP_PRIVATE_KEY, so the create's record is not read; the stack file must give the cluster's values."
+
       - name: Token for the bootstrap repo
         id: app
-        if: ${{ vars.BOOTSTRAP_REPO != '' }}
+        if: ${{ vars.BOOTSTRAP_REPO != '' && env.HAS_CD_APP_KEY == 'true' }}
         uses: actions/create-github-app-token@v3
         with:
           client-id: ${{ vars.CD_APP_CLIENT_ID }}
@@ -96,7 +128,7 @@ jobs:
 
       # A cluster made some other way has no record: its stack file says it all.
       - name: The cluster's record from the create
-        if: ${{ vars.BOOTSTRAP_REPO != '' }}
+        if: ${{ vars.BOOTSTRAP_REPO != '' && env.HAS_CD_APP_KEY == 'true' }}
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           REPO: ${{ vars.BOOTSTRAP_REPO }}
@@ -114,11 +146,11 @@ jobs:
         env:
           CLUSTER: ${{ inputs.cluster }}
           CONFIG: ${{ inputs.config }}
-          RUNNER: ${{ vars.CORE_STACK_RUNNER }}
+          CLOUD: ${{ inputs.cloud }}
         run: |
           record=()
           [ -f "$RUNNER_TEMP/record.json" ] && record=(--bootstrap-outputs "$RUNNER_TEMP/record.json")
-          python3 tools/resolve_stack.py --cluster "$CLUSTER" --config "$CONFIG" --runner "$RUNNER" "${record[@]}"
+          python3 tools/resolve_stack.py --cluster "$CLUSTER" --config "$CONFIG" --expect-cloud "$CLOUD" "${record[@]}"
 
   # A local test cluster only (examples/k3s). What the cluster has stored is
   # asked about before anything is installed: does GitHub still accept the
