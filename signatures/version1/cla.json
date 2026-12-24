@@ -1,3 +1,13 @@
 {
-  "signedContributors": []
+  "signedContributors": [
+    {
+      "name": "lokesh190460-a11y",
+      "id": 251118576,
+      "comment_id": 8023898894,
+      "created_at": "2026-12-24T06:44:29Z",
+      "repoId": 1437569851,
+      "pullRequestNo": 1,
+      "cla_commit": "c969d95d685aee1b9d188a348288ae2d2236c3b7"
+    }
+  ]
 }
