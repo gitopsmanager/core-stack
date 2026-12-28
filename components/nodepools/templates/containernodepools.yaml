@@ -12,6 +12,11 @@ autoscaler owns the count between minNodeCount and maxNodeCount, per zone;
 initialNodeCount is only the starting size. The project comes from the
 annotation, so the pool is in the cluster's project whatever the namespace
 says.
+
+No version, and auto-upgrade on: GKE keeps the nodes patched, in the cluster's
+maintenance window (gkemanager-bootstrap, the cluster file's `maintenance`). A
+version written here would be asked for again after every one of GKE's
+upgrades. A new pool takes the cluster's version, GKE's own default.
 */ -}}
 {{- if eq .Values.resolved.cloud "gcp" }}
 {{- $r := .Values.resolved }}
@@ -32,7 +37,6 @@ spec:
   location: {{ $r.location | quote }}
   clusterRef:
     external: {{ $r.clusterRef | quote }}
-  version: {{ $p.version | quote }}
   initialNodeCount: {{ $p.initialNodeCount }}
   autoscaling:
     minNodeCount: {{ $p.minNodeCount }}
@@ -43,7 +47,7 @@ spec:
   {{- end }}
   management:
     autoRepair: true
-    autoUpgrade: false
+    autoUpgrade: true
   nodeConfig:
     machineType: {{ $p.machineType | quote }}
     diskSizeGb: {{ $p.diskSizeGb }}

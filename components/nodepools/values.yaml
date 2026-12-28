@@ -6,7 +6,8 @@
 #   this file
 #   -> the client's values.<cluster>.yaml (in this folder of their core-stack
 #      repo): `pools:`, in the format in README.md. No version: pre-render.py
-#      renders each pool at its live one, a new pool at the cluster's.
+#      renders each pool at its live one, a new pool at the cluster's (GKE:
+#      at none, GKE's auto-upgrade owns the version).
 #   -> resolved:, added to the staged copy by pre-render.py, which the
 #      templates render
 #   -> global.gom.* set by the workflow from its inputs

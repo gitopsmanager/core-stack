@@ -110,7 +110,10 @@ tolerations. A `System` pool is still tainted `CriticalAddonsOnly`. Every pool
 runs as the cluster's node service account.
 
 There is no version field. An existing pool keeps its live Kubernetes version,
-and a new pool takes the cluster's.
+and a new pool takes the cluster's. On GKE no version is rendered either: the
+pools have auto-upgrade on, so GKE keeps the nodes patched in the cluster's
+maintenance window (the cluster file's `maintenance`, in gkemanager-bootstrap),
+and moves them with the control plane.
 
 ## Applying it
 

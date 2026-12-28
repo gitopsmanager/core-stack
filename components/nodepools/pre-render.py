@@ -23,7 +23,7 @@ Ported, not redesigned:
   Azure  azureapi.create_all_nodepools / create_nodepool / _build_aks_labels_and_taints
   GCP    gkemanager-bootstrap terraform/create-cluster 2-nodepools (there is no agent
          on Google Cloud): labelled sku=<pool>, no sku taint, GKE_METADATA,
-         auto-repair on and auto-upgrade off, the cluster's node service
+         auto-repair and auto-upgrade on, the cluster's node service
          account; Config Connector ContainerNodePools
 
 Differences, each forced by the operator owning the pool:
@@ -40,6 +40,10 @@ Differences, each forced by the operator owning the pool:
     auto-upgrade's); a render after one simply follows the cloud, so nothing
     ever asks an operator for a downgrade. A `Version` an older file still
     carries is ignored.
+    GKE is apart: its pools render with no version at all. GKE upgrades the
+    nodes itself (auto-upgrade, in the cluster's maintenance window), and a
+    version in the CD repo would have Config Connector ask for the old one
+    back after each upgrade.
 
 Inputs (environment): VALUES_DIR (the staged values), CLOUD, CLUSTER,
 ENVIRONMENT, SET_VALUES (global.gom.* the workflow sets: the region, or the
@@ -325,7 +329,7 @@ def resolve_gcp(pools, cluster, project, resource_labels):
             "zones": zones,
             "labels": labels,
             "taints": taints,
-            "version": "",   # set_versions
+            # No version: GKE's auto-upgrade owns it (the template writes none).
             "serviceAccount": gke_nodes_account(cluster, project),
             "resourceLabels": resource_labels,
         })
@@ -358,7 +362,8 @@ def major_minor(v):
 
 
 def live_versions(cloud, cluster, sv):
-    """Each existing pool's Kubernetes major.minor, by its cloud name."""
+    """Each existing pool's Kubernetes major.minor, by its cloud name. None
+    for GKE, whose pools render without a version."""
     out = {}
     if cloud == "aws":
         region = sv.get("global.gom.aws.region") or os.environ.get("AWS_REGION", "")
@@ -371,13 +376,7 @@ def live_versions(cloud, cluster, sv):
             if mm:
                 out[n] = f"{mm[0]}.{mm[1]}"
     elif cloud == "gcp":
-        # Full GKE versions (1.33.4-gke.1200): a pool renders exactly what it
-        # runs, so Config Connector never sees a version to change.
-        for p in run_json(["gcloud", "container", "node-pools", "list", "--cluster", cluster,
-                           "--project", sv.get("global.gom.gcp.project", ""),
-                           "--location", sv.get("global.gom.gcp.location", ""), "--format", "json"]) or []:
-            if p.get("version"):
-                out[p["name"]] = p["version"]
+        return out
     else:
         sub = sv.get("global.gom.azure.subscriptionId", "")
         rg = sv.get("global.gom.azure.resourceGroup", "")
@@ -454,11 +453,11 @@ def resolve(pools, cloud, cluster, sv):
         resolved = {"cloud": "gcp", "cluster": cluster, "project": project, "location": location,
                     "clusterRef": f"projects/{project}/locations/{location}/clusters/{cluster}",
                     "pools": resolve_gcp(pools, cluster, project, labels)}
-        # A new pool takes the control plane's full version (major_minor below
-        # only checks that one was read).
+        # For the record only: no pool is rendered at it. GKE gives a new pool
+        # the control plane's version and upgrades it from there.
         full = gke.get("currentMasterVersion") or ""
         if pools and not major_minor(full):
-            fail(f"could not read {cluster}'s Kubernetes version, which a new pool takes")
+            fail(f"could not read {cluster}'s Kubernetes version")
         resolved["clusterVersion"] = full
         return resolved
     else:
@@ -483,7 +482,8 @@ def main():
     path = os.path.join(vdir, f"values.{cluster}.yaml")
     doc, pools = load(path, cluster)
     resolved = resolve(pools, cloud, cluster, sv)
-    set_versions(resolved["pools"], live_versions(cloud, cluster, sv) if pools else {}, resolved["clusterVersion"])
+    if cloud != "gcp":
+        set_versions(resolved["pools"], live_versions(cloud, cluster, sv) if pools else {}, resolved["clusterVersion"])
     for p in pools:
         p.pop("Version", None)
 
@@ -495,7 +495,7 @@ def main():
         f.write(f"# pools: the cluster's node pools. resolved: written by\n"
                 f"# components/nodepools/pre-render.py at render time.\n")
         yaml.safe_dump(doc, f, sort_keys=False)
-    names = ", ".join(f"{p['name']} {p['version']}" for p in resolved["pools"]) or "none"
+    names = ", ".join(f"{p['name']} {p.get('version', '')}".strip() for p in resolved["pools"]) or "none"
     print(f"node pools on {cluster}: {names}")
     output(note=f"node pools: {names}")
 

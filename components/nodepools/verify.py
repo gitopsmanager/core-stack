@@ -158,7 +158,9 @@ def gcp_pool(a, name, spec):
     if spec is None or state != "RUNNING":
         return "waiting", state
     diffs = []
-    if below(np.get("version"), spec.get("version")):
+    # A GKE pool is rendered with no version (GKE's auto-upgrade owns it), so
+    # there is none to wait for; one from an older render is still checked.
+    if spec.get("version") and below(np.get("version"), spec.get("version")):
         diffs.append(f"version {np.get('version')} (file {spec.get('version')})")
     auto, want = np.get("autoscaling") or {}, spec.get("autoscaling") or {}
     for k in ("minNodeCount", "maxNodeCount"):
