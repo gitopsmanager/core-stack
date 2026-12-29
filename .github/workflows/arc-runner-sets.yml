@@ -242,12 +242,20 @@ jobs:
       # cd_app_private_key. When they are not passed and the runner says which
       # cloud it is in (GOM_CLOUD), the App is read from that cloud's secret
       # store instead (global-cd-repo-secret), as install-component.yml does.
+      # On a local test cluster (its runner has GOM_LOCAL_CLUSTER=true) the
+      # App is the one the cluster's setup stored in the cluster's own secret
+      # store, and a key passed in is not used.
       - name: Check how to reach the CD repo
         id: cd-how
         env:
           HAS_CLIENT: ${{ inputs.cd_app_client_id != '' }}
           HAS_KEY: ${{ secrets.cd_app_private_key != '' }}
         run: |
+          if [ "${GOM_LOCAL_CLUSTER:-}" = "true" ]; then
+            echo "A local test cluster: the CD App is read from the cluster's secret store."
+            echo "how=store" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ "$HAS_CLIENT" = true ] && [ "$HAS_KEY" = true ]; then
             echo "how=secret" >> "$GITHUB_OUTPUT"
             exit 0

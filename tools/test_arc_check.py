@@ -56,6 +56,10 @@ class ArcCheck(unittest.TestCase):
             code, lines = ac.check(ENVS[cloud], answering(MISSING[cloud]))
             self.assertNotIn("create-apps.sh", lines[0], cloud)
 
+    def test_a_local_cluster_names_the_setup(self):
+        code, lines = ac.check(ENVS["local"], answering(MISSING["local"]))
+        self.assertIn("bash examples/k3s/setup.sh --replace-app", lines[0])
+
     def test_no_right_to_look_stops_the_install_and_says_what_is_needed(self):
         for cloud, env in ENVS.items():
             code, lines = ac.check(env, answering(DENIED[cloud]))

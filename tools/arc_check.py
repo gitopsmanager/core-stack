@@ -93,6 +93,10 @@ def lookup(env):
 
 def bootstrap_way(env):
     """The bootstrap step that stores the App, where there is one."""
+    if env.get("CLOUD") == "local":
+        return ("On a local test cluster, examples/k3s/setup.sh stores the App it makes there when the App "
+                "belongs to an organisation and may register runners; for an App made before it asked for "
+                "that, run: bash examples/k3s/setup.sh --replace-app. ")
     if env.get("CLOUD") != "gcp":
         return ""
     project = env.get("GCP_SECRETS_PROJECT") or env.get("GCP_PROJECT") or "<shared services project>"
