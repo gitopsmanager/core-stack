@@ -14,7 +14,7 @@ the cloud's secret store:
     aws     /EKSManager/global-arc-global-arc-runner-<org> in Secrets Manager
             (SECRETS_REGION)
     azure   global-arc-global-arc-runner-<org> in the Key Vault (KEY_VAULT_NAME)
-    gcp     global-arc-global-arc-runner-<org> in Secret Manager
+    gcp     gkemanager-global-arc-global-arc-runner-<org> in Secret Manager
             (GCP_SECRETS_PROJECT); gkemanager-bootstrap's create-apps.sh
             stores its runner App there
     local   the Secret global-arc-global-arc-runner-<org> in the cluster's own
@@ -79,8 +79,9 @@ def lookup(env):
         project = env.get("GCP_SECRETS_PROJECT") or env.get("GCP_PROJECT") or ""
         if not project:
             return None, "neither gcp_secrets_project nor gcp_project is set"
-        return (["gcloud", "secrets", "describe", name, f"--project={project}", "--format=value(name)"],
-                f"{name} in Secret Manager ({project})")
+        return (["gcloud", "secrets", "describe", f"gkemanager-{name}", f"--project={project}",
+                 "--format=value(name)"],
+                f"gkemanager-{name} in Secret Manager ({project})")
     if cloud == "local":
         kubeconfig = env.get("GOM_LOCAL_KUBECONFIG", "")
         if not kubeconfig:

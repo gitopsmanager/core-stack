@@ -100,6 +100,7 @@ githubAppSecret:
   # Empty means the agent's store key for the cloud:
   #   aws:   /EKSManager/global-arc-global-arc-runner-<org>  (Secrets Manager)
   #   azure: global-arc-global-arc-runner-<org>              (Key Vault)
+  #   gcp:   gkemanager-global-arc-global-arc-runner-<org>  (Secret Manager)
   remoteKey: ""
 
 # The zone's CA, which the runners trust (NODE_EXTRA_CA_CERTS): the agent
@@ -116,6 +117,7 @@ zoneCa:
   # Empty means the default for the cloud, the same key Traefik reads:
   #   aws:   /EKSManagerZones/<zonePrefix>-dns-zone-certs  (Secrets Manager)
   #   azure: <zonePrefix>-dns-zone-certs                    (Key Vault)
+  #   gcp:   gkemanagerzones-<zonePrefix>-dns-zone-certs  (Secret Manager)
   remoteKey: ""
 
 # The runners' service account, shared by both sets under the agent's name.

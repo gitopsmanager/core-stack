@@ -19,7 +19,7 @@ ENVS = {
 MISSING = {
     "aws": (254, "", "An error occurred (ResourceNotFoundException) when calling the DescribeSecret operation"),
     "azure": (1, "", "(SecretNotFound) A secret with (name/id) global-headlamp-oidc was not found in this key vault."),
-    "gcp": (1, "", "ERROR: (gcloud.secrets.describe) NOT_FOUND: Secret [projects/1/secrets/global-headlamp-oidc] not found"),
+    "gcp": (1, "", "ERROR: (gcloud.secrets.describe) NOT_FOUND: Secret [projects/1/secrets/gkemanager-global-headlamp-oidc] not found"),
     "local": (0, "", ""),
 }
 DENIED = {
@@ -92,7 +92,7 @@ class HeadlampCheck(unittest.TestCase):
             asked[cloud] = " ".join(seen[0])
         self.assertIn("describe-secret --secret-id /EKSManagerBootstrap/headlamp-oidc --region eu-west-1", asked["aws"])
         self.assertIn("--vault-name kv-client-dev --name global-headlamp-oidc", asked["azure"])
-        self.assertIn("secrets describe global-headlamp-oidc --project=client-shared", asked["gcp"])
+        self.assertIn("secrets describe gkemanager-global-headlamp-oidc --project=client-shared", asked["gcp"])
         self.assertIn("-n gom-local-secrets get secret global-headlamp-oidc --ignore-not-found", asked["local"])
 
     def test_the_cluster_s_own_region_and_project_when_no_other_is_named(self):

@@ -12,7 +12,7 @@ in the cloud's secret store:
     aws     /EKSManagerZones/<zone_prefix>-dns-zone-certs in Secrets Manager
             (SECRETS_REGION)
     azure   <zone_prefix>-dns-zone-certs in the Key Vault (KEY_VAULT_NAME)
-    gcp     <zone_prefix>-dns-zone-certs in Secret Manager (GCP_SECRETS_PROJECT)
+    gcp     gkemanagerzones-<zone_prefix>-dns-zone-certs in Secret Manager (GCP_SECRETS_PROJECT)
     local   the Secret <zone_prefix>-dns-zone-certs in the cluster's own
             namespace gom-local-secrets (GOM_LOCAL_KUBECONFIG)
 
@@ -71,8 +71,9 @@ def lookup(env):
         project = env.get("GCP_SECRETS_PROJECT") or env.get("GCP_PROJECT") or ""
         if not project:
             return None, "neither gcp_secrets_project nor gcp_project is set"
-        return (["gcloud", "secrets", "describe", name, f"--project={project}", "--format=value(name)"],
-                f"{name} in Secret Manager ({project})")
+        return (["gcloud", "secrets", "describe", f"gkemanagerzones-{name}", f"--project={project}",
+                 "--format=value(name)"],
+                f"gkemanagerzones-{name} in Secret Manager ({project})")
     if cloud == "local":
         kubeconfig = env.get("GOM_LOCAL_KUBECONFIG", "")
         if not kubeconfig:

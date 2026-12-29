@@ -10,7 +10,9 @@ Usage: include "gom-argocd.storeKey" (dict "root" $ "name" "global-cd-repo-secre
 {{- $name := regexReplaceAll "[^A-Za-z0-9-]" .name "-" -}}
 {{- if eq .root.Values.global.gom.cloud "aws" -}}
 /EKSManager/{{ $name }}
-{{- else if has .root.Values.global.gom.cloud (list "azure" "gcp" "local") -}}
+{{- else if eq .root.Values.global.gom.cloud "gcp" -}}
+gkemanager-{{ $name }}
+{{- else if has .root.Values.global.gom.cloud (list "azure" "local") -}}
 {{ $name }}
 {{- else -}}
 {{- fail "global.gom.cloud must be aws, azure, gcp or local" -}}
@@ -26,7 +28,9 @@ names Traefik's chart uses.
 {{- .Values.zoneCert.remoteKey -}}
 {{- else if eq .Values.global.gom.cloud "aws" -}}
 /EKSManagerZones/{{ required "global.gom.zonePrefix is required" .Values.global.gom.zonePrefix }}-dns-zone-certs
-{{- else if has .Values.global.gom.cloud (list "azure" "gcp" "local") -}}
+{{- else if eq .Values.global.gom.cloud "gcp" -}}
+gkemanagerzones-{{ required "global.gom.zonePrefix is required" .Values.global.gom.zonePrefix }}-dns-zone-certs
+{{- else if has .Values.global.gom.cloud (list "azure" "local") -}}
 {{ required "global.gom.zonePrefix is required" .Values.global.gom.zonePrefix }}-dns-zone-certs
 {{- else -}}
 {{- fail "global.gom.cloud must be aws, azure, gcp or local" -}}

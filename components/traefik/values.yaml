@@ -47,6 +47,7 @@ zoneCert:
   # Empty means the default for the cloud:
   #   aws:   /EKSManagerZones/<zonePrefix>-dns-zone-certs  (Secrets Manager)
   #   azure: <zonePrefix>-dns-zone-certs                    (Key Vault)
+  #   gcp:   gkemanagerzones-<zonePrefix>-dns-zone-certs  (Secret Manager)
   # Both hold JSON with raw PEM under tls.crt, tls.key and ca.crt.
   remoteKey: ""
 

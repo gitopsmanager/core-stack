@@ -22,7 +22,7 @@ ENVS = {
 class ArcCheck(unittest.TestCase):
     def test_asks_for_the_name_the_runner_sets_read(self):
         # components/arc-runner-sets/templates/_helpers.tpl, gom-arc.githubAppRemoteKey
-        want = {"aws": f"/EKSManager/{NAME}", "azure": NAME, "gcp": NAME, "local": NAME}
+        want = {"aws": f"/EKSManager/{NAME}", "azure": NAME, "gcp": f"gkemanager-{NAME}", "local": NAME}
         for cloud, env in ENVS.items():
             cmd, where = ac.lookup(env)
             self.assertIn(want[cloud], cmd, cloud)
@@ -30,7 +30,7 @@ class ArcCheck(unittest.TestCase):
 
     def test_the_organisation_is_read_in_lower_case(self):
         cmd, where = ac.lookup(dict(ENVS["gcp"], GITHUB_ORG="Client"))
-        self.assertIn(NAME, cmd)
+        self.assertIn(f"gkemanager-{NAME}", cmd)
 
     def test_there_on_every_cloud(self):
         for cloud, env in ENVS.items():

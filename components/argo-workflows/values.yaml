@@ -52,6 +52,7 @@ zoneCert:
   # Empty means the default for the cloud:
   #   aws:   /EKSManagerZones/<zonePrefix>-dns-zone-certs  (Secrets Manager)
   #   azure: <zonePrefix>-dns-zone-certs                    (Key Vault)
+  #   gcp:   gkemanagerzones-<zonePrefix>-dns-zone-certs  (Secret Manager)
   remoteKey: ""
 
 # The UI, at the hosts the kustomize install used. Each host has an Ingress on

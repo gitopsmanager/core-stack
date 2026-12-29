@@ -82,6 +82,7 @@ repoSecret:
   # writes it):
   #   aws:   /EKSManager/global-cd-repo-secret  (Secrets Manager)
   #   azure: global-cd-repo-secret              (Key Vault)
+  #   gcp:   gkemanager-global-cd-repo-secret  (Secret Manager)
   # The agent first tried <cluster>-agocd-repo-secret (sic), which nothing
   # writes. The value is a Kubernetes Secret manifest as JSON, with
   # data.githubAppID, data.githubAppInstallationID, data.githubAppPrivateKey
@@ -128,6 +129,7 @@ zoneCert:
   # Empty means the default for the cloud:
   #   aws:   /EKSManagerZones/<zonePrefix>-dns-zone-certs
   #   azure: <zonePrefix>-dns-zone-certs
+  #   gcp:   gkemanagerzones-<zonePrefix>-dns-zone-certs  (Secret Manager)
   remoteKey: ""
 
 # The web UI, as the agent routed it: an Ingress on web (redirected to https)

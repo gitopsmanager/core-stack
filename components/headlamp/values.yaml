@@ -58,6 +58,7 @@ oidc:
   # Empty means the default for the cloud:
   #   aws:   /EKSManagerBootstrap/headlamp-oidc  (Secrets Manager)
   #   azure: global-headlamp-oidc                (Key Vault)
+  #   gcp:   gkemanager-global-headlamp-oidc  (Secret Manager)
   remoteKey: ""
   clientID: ""
   issuerURL: ""            # https://login.microsoftonline.com/<tenant>/v2.0
@@ -78,6 +79,7 @@ zoneCert:
   # Empty means the default for the cloud:
   #   aws:   /EKSManagerZones/<zonePrefix>-dns-zone-certs  (Secrets Manager)
   #   azure: <zonePrefix>-dns-zone-certs                    (Key Vault)
+  #   gcp:   gkemanagerzones-<zonePrefix>-dns-zone-certs  (Secret Manager)
   remoteKey: ""
 
 # The UI, at the host the kustomize install used. The Ingress carries the

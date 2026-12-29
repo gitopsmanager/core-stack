@@ -8,7 +8,9 @@ names one. Same names the agent and the Let's Encrypt pipelines use.
 {{- .Values.zoneCert.remoteKey -}}
 {{- else if eq .Values.global.gom.cloud "aws" -}}
 /EKSManagerZones/{{ required "global.gom.zonePrefix is required" .Values.global.gom.zonePrefix }}-dns-zone-certs
-{{- else if has .Values.global.gom.cloud (list "azure" "gcp" "local") -}}
+{{- else if eq .Values.global.gom.cloud "gcp" -}}
+gkemanagerzones-{{ required "global.gom.zonePrefix is required" .Values.global.gom.zonePrefix }}-dns-zone-certs
+{{- else if has .Values.global.gom.cloud (list "azure" "local") -}}
 {{ required "global.gom.zonePrefix is required" .Values.global.gom.zonePrefix }}-dns-zone-certs
 {{- else -}}
 {{- fail "global.gom.cloud must be aws, azure, gcp or local" -}}

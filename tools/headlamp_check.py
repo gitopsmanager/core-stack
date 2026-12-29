@@ -11,7 +11,7 @@ bootstrap's create-headlamp-app writes:
 
     aws     /EKSManagerBootstrap/headlamp-oidc in Secrets Manager (SECRETS_REGION)
     azure   global-headlamp-oidc in the Key Vault (KEY_VAULT_NAME)
-    gcp     global-headlamp-oidc in Secret Manager (GCP_SECRETS_PROJECT)
+    gcp     gkemanager-global-headlamp-oidc in Secret Manager (GCP_SECRETS_PROJECT)
     local   the Secret global-headlamp-oidc in the cluster's own namespace
             gom-local-secrets (GOM_LOCAL_KUBECONFIG)
 
@@ -76,9 +76,9 @@ def lookup(env):
         project = env.get("GCP_SECRETS_PROJECT") or env.get("GCP_PROJECT") or ""
         if not project:
             return None, "neither gcp_secrets_project nor gcp_project is set"
-        return (["gcloud", "secrets", "describe", "global-headlamp-oidc", f"--project={project}",
+        return (["gcloud", "secrets", "describe", "gkemanager-global-headlamp-oidc", f"--project={project}",
                  "--format=value(name)"],
-                f"global-headlamp-oidc in Secret Manager ({project})")
+                f"gkemanager-global-headlamp-oidc in Secret Manager ({project})")
     if cloud == "local":
         kubeconfig = env.get("GOM_LOCAL_KUBECONFIG", "")
         if not kubeconfig:

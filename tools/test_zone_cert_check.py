@@ -22,7 +22,7 @@ ENVS = {
 class ZoneCertCheck(unittest.TestCase):
     def test_asks_for_the_name_the_components_read(self):
         # components/traefik/values.yaml, zoneCert.remoteKey
-        want = {"aws": f"/EKSManagerZones/{NAME}", "azure": NAME, "gcp": NAME, "local": NAME}
+        want = {"aws": f"/EKSManagerZones/{NAME}", "azure": NAME, "gcp": f"gkemanagerzones-{NAME}", "local": NAME}
         for cloud, env in ENVS.items():
             cmd, where = zc.lookup(env)
             self.assertIn(want[cloud], cmd, cloud)

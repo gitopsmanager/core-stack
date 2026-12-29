@@ -437,7 +437,9 @@ logged in the render step.
 
 The CD repo is reached with a GitHub App: `cd_app_client_id` and the secret
 `cd_app_private_key` (contents and pull requests read and write). Argo CD
-reads it with the same App's fields, from the stored `global-cd-repo-secret`.
+reads it with the same App's fields, from the stored `global-cd-repo-secret`
+(`/EKSManager/global-cd-repo-secret` on AWS, `gkemanager-global-cd-repo-secret`
+on Google Cloud).
 When neither is passed and the runner says which cloud it is in (`GOM_CLOUD`:
 `gcp`, `aws` or `azure`), the workflows read the App from that same stored
 secret, as the runner's own identity, and no key is kept on GitHub.
@@ -471,8 +473,9 @@ installed:
   an entrypoint only, as before
 - **RabbitMQ's 5672, 5671 and 15672 are dropped:** RabbitMQ is being retired
 - **The default certificate** is `dns-zone-certs`, synced by an ExternalSecret
-  from `/EKSManagerZones/<prefix>-dns-zone-certs` (Secrets Manager) or
-  `<prefix>-dns-zone-certs` (Key Vault)
+  from `/EKSManagerZones/<prefix>-dns-zone-certs` (AWS Secrets Manager),
+  `<prefix>-dns-zone-certs` (Key Vault) or
+  `gkemanagerzones-<prefix>-dns-zone-certs` (Google Secret Manager)
 - **The dashboard** is at `<cluster>-kube-system-traefik-web-ui.<zone>` on
   websecure, routed to `api@internal` (no insecure port)
 - **The `redirect-to-https` middleware** is kept, because client ingresses

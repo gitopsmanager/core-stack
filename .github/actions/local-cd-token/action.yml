@@ -9,7 +9,7 @@ description: >-
   GOM_LOCAL_SECRETS_NAMESPACE, through the kubeconfig the runner was given
   (GOM_LOCAL_KUBECONFIG). On a runner in a cloud that says which (GOM_CLOUD:
   gcp, aws or azure) it is that cloud's secret store, read as the runner's own
-  identity: global-cd-repo-secret in Google Secret Manager
+  identity: gkemanager-global-cd-repo-secret in Google Secret Manager
   (GOM_SECRETS_PROJECT), /EKSManager/global-cd-repo-secret in AWS Secrets
   Manager (GOM_SECRETS_REGION) or global-cd-repo-secret in the Key Vault
   GOM_KEY_VAULT names. The key is kept in a file in the job's temp folder
@@ -79,12 +79,12 @@ runs:
           # value is held in a variable only: {"data":{"githubAppID":"<base64>",...}}.
           case "$GOM_CLOUD" in
             gcp)
-              where="Google Secret Manager${GOM_SECRETS_PROJECT:+, project $GOM_SECRETS_PROJECT}"
+              where="Google Secret Manager (gkemanager-$secret)${GOM_SECRETS_PROJECT:+, project $GOM_SECRETS_PROJECT}"
               hint="The bootstrap's scripts/create-apps.sh puts it there, and the runner's service account needs to read it."
               command -v gcloud >/dev/null 2>&1 || { echo "::error::gcloud is not on the runner."; exit 1; }
               project_flags=()
               [ -n "${GOM_SECRETS_PROJECT:-}" ] && project_flags=(--project "$GOM_SECRETS_PROJECT")
-              stored=$(gcloud secrets versions access latest --secret "$secret" "${project_flags[@]}" 2>/dev/null || true) ;;
+              stored=$(gcloud secrets versions access latest --secret "gkemanager-$secret" "${project_flags[@]}" 2>/dev/null || true) ;;
             aws)
               where="AWS Secrets Manager (/EKSManager/$secret)"
               hint="The runner's role needs secretsmanager:GetSecretValue on it."
