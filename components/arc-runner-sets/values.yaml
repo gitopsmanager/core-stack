@@ -185,6 +185,11 @@ deploy:
       containers:
         - name: listener
           image: ghcr.io/actions/gha-runner-scale-set-controller:0.14.2
+          # Requests only: the listener has no health check to turn on.
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
       terminationGracePeriodSeconds: 60
 
   # The runner alone: deploy jobs build nothing. The agent's optional

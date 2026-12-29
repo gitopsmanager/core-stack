@@ -255,6 +255,10 @@ ingress:
 eventPoller:
   enabled: true
   image: python:3.10
+  resources:
+    requests:
+      cpu: 25m
+      memory: 128Mi
 
 # The coredns-custom ConfigMap in kube-system: AKS's CoreDNS forwards
 # internal.cloudapp.net to Azure DNS and logs errors only. AKS only; set in

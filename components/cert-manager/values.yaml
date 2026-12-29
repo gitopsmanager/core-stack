@@ -22,6 +22,11 @@ global:
     cluster: ""      # cluster name, as in the env map
 
 cert-manager:
+  # Requests: docs/components.md.
+  resources:
+    requests:
+      cpu: 25m
+      memory: 128Mi
   # The CRDs are rendered with the chart and split out by the render
   # (base/crds.yaml), which the workflow applies -- never Argo CD -- with the
   # backup and storage-version migration every component's CRDs get. keep:
@@ -42,10 +47,18 @@ cert-manager:
     - key: CriticalAddonsOnly
       operator: Exists
   webhook:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
     tolerations:
       - key: CriticalAddonsOnly
         operator: Exists
   cainjector:
+    resources:
+      requests:
+        cpu: 25m
+        memory: 128Mi
     tolerations:
       - key: CriticalAddonsOnly
         operator: Exists

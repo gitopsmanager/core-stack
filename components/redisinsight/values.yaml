@@ -49,7 +49,14 @@ env:
 # sku=<sku>, tolerating that sku's taint (redisinsight_sku in kmcore).
 sku: general
 
-resources: {}
+resources:
+  requests:
+    cpu: 50m
+    memory: 256Mi
+
+# Health checks on RedisInsight's own health address (/api/health/).
+probes:
+  enabled: true
 
 # The zone's wildcard certificate, synced into this namespace as the agent
 # copied it here before (RedisCheckZoneSecret). RedisInsight's own routes do

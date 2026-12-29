@@ -123,6 +123,10 @@ spec:
           command: ["/bin/sh", "-c"]
           args:
             - pip install --no-cache-dir kubernetes && python /app/event-poller.py
+          {{- with .Values.eventPoller.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           volumeMounts:
             - name: poller-code
               mountPath: /app

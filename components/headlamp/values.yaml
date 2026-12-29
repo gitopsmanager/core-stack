@@ -89,6 +89,11 @@ ui:
   host: ""
 
 headlamp:
+  # Requests: docs/components.md.
+  resources:
+    requests:
+      cpu: 25m
+      memory: 128Mi
   # Release "headlamp" keeps the names and the instance label: Deployment,
   # Service and service account headlamp, ClusterRoleBinding headlamp-admin.
   fullnameOverride: headlamp

@@ -60,6 +60,11 @@ global:
       externalDnsServiceAccount: ""
 
 external-dns:
+  # Requests: docs/components.md.
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
   # Fixed names, whatever the release is called: the cloud identity is bound
   # to the service account kube-system/external-dns, and the agent's drain
   # finds the Deployment by this name.

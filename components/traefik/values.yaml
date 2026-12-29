@@ -63,6 +63,11 @@ redirectToHttps:
   enabled: true
 
 traefik:
+  # Requests: docs/components.md.
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
   # A DaemonSet, as the kustomize install ran it: one Traefik per node of the
   # sku below. Release "traefik" in kube-system gives instance label
   # traefik-kube-system, the label the kustomize install's selectors use.

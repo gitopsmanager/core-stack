@@ -84,6 +84,15 @@ serviceAccount:
   name: external-secrets
 
 external-secrets:
+  # Requests on every container, and the chart's own health checks on: docs/components.md.
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+  livenessProbe:
+    enabled: true
+  readinessProbe:
+    enabled: true
   # Release "external-secrets" in namespace external-secrets.
   fullnameOverride: external-secrets
 
@@ -116,6 +125,12 @@ external-secrets:
   # ExternalSecret changes are refused (reads and syncs of existing secrets
   # carry on). The store below waits for it (sync wave 1).
   webhook:
+    resources:
+      requests:
+        cpu: 25m
+        memory: 64Mi
+    livenessProbe:
+      enabled: true
     create: true
     affinity: &generalAffinity
       nodeAffinity:
@@ -131,6 +146,12 @@ external-secrets:
         value: general
         effect: NoSchedule
   certController:
+    resources:
+      requests:
+        cpu: 25m
+        memory: 128Mi
+    livenessProbe:
+      enabled: true
     create: true
     affinity: *generalAffinity
     tolerations: *generalTolerations

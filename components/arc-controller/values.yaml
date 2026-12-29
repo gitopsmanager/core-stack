@@ -49,6 +49,11 @@ extraClusterRole:
       verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 
 gha-runner-scale-set-controller:
+  # Requests: docs/components.md.
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
   replicaCount: 1
 
   # The image tag follows the chart's appVersion (0.14.2). The listener pods

@@ -41,6 +41,11 @@ global:
       clusterAutoscalerRoleArn: ""
 
 cluster-autoscaler:
+  # Requests: docs/components.md.
+  resources:
+    requests:
+      cpu: 100m
+      memory: 300Mi
   cloudProvider: aws
 
   # The service account is the wrapper's (templates/serviceaccount.yaml), so

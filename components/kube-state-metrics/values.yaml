@@ -24,6 +24,11 @@ global:
     cluster: ""      # cluster name, as in the env map
 
 kube-state-metrics:
+  # Requests: docs/components.md.
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
   # No prometheus.io/scrape annotation on the Service: the kustomize install
   # had none, and nothing here scrapes by it.
   prometheusScrape: false

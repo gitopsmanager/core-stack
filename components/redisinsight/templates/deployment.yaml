@@ -51,6 +51,24 @@ spec:
             {{- end }}
           ports:
             - containerPort: 5540
+          {{- if .Values.probes.enabled }}
+          readinessProbe:
+            httpGet:
+              path: /api/health/
+              port: 5540
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /api/health/
+              port: 5540
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          {{- end }}
           {{- with .Values.resources }}
           resources:
             {{- toYaml . | nindent 12 }}

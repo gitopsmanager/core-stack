@@ -116,6 +116,10 @@ argo-workflows:
       create: false
 
   controller:
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
     # The kustomize install's service account and ConfigMap names, so the
     # account's existing bindings and the ConfigMap's contents carry over.
     serviceAccount:
@@ -142,6 +146,12 @@ argo-workflows:
         effect: NoSchedule
 
   server:
+    resources:
+      requests:
+        cpu: 25m
+        memory: 64Mi
+    livenessProbe:
+      enabled: true
     enabled: true
     # Plain HTTP: Traefik terminates TLS with the zone certificate.
     secure: false

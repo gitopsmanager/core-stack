@@ -101,6 +101,30 @@ them; the rules below are what reviewers check.
   - **No static credentials.**
 - **Comments say why,** in the style of the Traefik chart. Keep them short.
 
+## Requests and health checks
+
+Every container the stack installs asks for CPU and memory
+(`resources.requests`), in the component's `values.yaml`. A pod without
+requests is the first one evicted when a node runs short, and neither the
+scheduler nor the cluster autoscaler can plan for it. The figures sit a
+little above what each container uses on an idle cluster; raise them in
+your own values file where yours does more (Argo CD's application
+controller grows with the number of Applications).
+
+Health checks are turned on wherever the upstream chart offers them, with
+the chart's own settings. Where a chart offers none, none is added: the
+ARC controller and listener, the runner pods, cert-manager's cainjector,
+the Beats and the event poller. One is left off on purpose, Argo CD's Dex:
+it only starts once a Dex sign-in is configured, so until then a check
+would restart it for ever.
+
+No limits are set here, except where a chart already had them (the Elastic
+stack, the operators). A memory limit that is too low kills a working pod,
+and the right figure depends on the size of your cluster: set
+`resources.limits.memory` in your own values file once you know it. CPU
+limits are left out on purpose: they slow a pod down without protecting
+anything.
+
 ## The workflow: `.github/workflows/<name>.yml`
 
 - `on: workflow_call`, with the same common inputs and secret as

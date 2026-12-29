@@ -241,6 +241,12 @@ argo-cd:
       createSecret: false
 
   controller:
+    resources:
+      requests:
+        cpu: 250m
+        memory: 768Mi
+    livenessProbe:
+      enabled: true
     podAnnotations: &elasticLogs
       # Filebeat hints: JSON logs, decoded at the top level, as before.
       co.elastic.logs/enabled: "true"
@@ -249,11 +255,19 @@ argo-cd:
       co.elastic.logs/json.message_key: "msg"
 
   server:
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
     # Two, as the agent ran it.
     replicas: 2
     podAnnotations: *elasticLogs
 
   repoServer:
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
     podAnnotations: *elasticLogs
 
     # The health checks, looser than the upstream chart's (1 second, 3
@@ -271,9 +285,25 @@ argo-cd:
       failureThreshold: 6
 
   applicationSet:
+    resources:
+      requests:
+        cpu: 25m
+        memory: 64Mi
+    livenessProbe:
+      enabled: true
+    readinessProbe:
+      enabled: true
     podAnnotations: *elasticLogs
 
   notifications:
+    resources:
+      requests:
+        cpu: 25m
+        memory: 64Mi
+    livenessProbe:
+      enabled: true
+    readinessProbe:
+      enabled: true
     podAnnotations: *elasticLogs
     secret:
       # Not rendered, as above. Nothing is configured to send notifications;
@@ -282,10 +312,25 @@ argo-cd:
       create: false
 
   dex:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+    # No health checks: Dex only starts once a Dex sign-in is configured
+    # (dex.config), and until then nothing answers on its port, so a check
+    # would restart the pod for ever.
     # Installed, as before; the chart's dex is v2.45.1, the release's.
     podAnnotations: *elasticLogs
 
   redis:
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+    livenessProbe:
+      enabled: true
+    readinessProbe:
+      enabled: true
     # The release's redis, from the same place the agent pulled it
     # (kmcore base/redis: public.ecr.aws, which has no Docker Hub pull
     # limits). The chart's default is a newer 8.6.

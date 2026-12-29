@@ -68,6 +68,11 @@ webhookCert:
     name: cloud-secret-store
 
 aws-load-balancer-controller:
+  # Requests: docs/components.md.
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
   # The service account is the wrapper's (templates/serviceaccount.yaml), so
   # its identity annotation can follow global.gom. Same name as before: the
   # Pod Identity association is bound to it.
