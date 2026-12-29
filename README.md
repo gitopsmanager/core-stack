@@ -315,7 +315,7 @@ It installs on a new cluster only; it never upgrades one.
 | argo-workflows | argo | 2.0.6 | v4.1.3 |
 | redisinsight | redis | own templates | 3.8 |
 | arc-controller | arc-system | 0.14.2 (OCI) | 0.14.2 |
-| arc-runner-sets (the deploy set; the build set is the subscription's) | arc-&lt;org&gt; | 0.14.2 (OCI), two aliases | runner `latest` (not pinned) |
+| arc-runner-sets (the deploy set; the build set, which builds images on the cluster, is a paid feature) | arc-&lt;org&gt; | 0.14.2 (OCI), two aliases | runner `latest` (not pinned) |
 | aks-node-termination-handler | kube-system | 1.2.0 | v1.0.23 |
 | eck-operator (+ `default-retain` StorageClass) | elastic-system | 3.5.0 | 3.5.0 |
 | eck-stack | eck | own templates | 9.5.4 |

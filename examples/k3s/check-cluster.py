@@ -40,6 +40,16 @@ What it checks:
   writes the copy once and never again, so an App replaced before the first
   install would leave Argo CD with the old one, unable to read the CD repo.
 
+  With --only runners (the setup runs it; the install never does) nothing is
+  checked. The App is stored a second time, as the Secret
+  global-arc-global-arc-runner-<org> in the secret store, where the core
+  stack's deploy runner set reads the App it registers with (install_arc in
+  the stack file). Only when it can be used for that: the App belongs to an
+  organization, and it has the organization permission self-hosted runners:
+  write, which create-app.py asks for with --org. Otherwise it says why not,
+  and nothing is stored. The copy follows the App: a new App or a new
+  installation id is written into it on the next setup.
+
 It reads the App's key from the cluster and signs with openssl; the key is in
 a file of its own, in a folder only you can read, only while it signs. Argo
 CD is reached through kubectl (a port-forward to the argocd-server pod), so
@@ -216,6 +226,61 @@ def check_app(kubectl: list, namespace: str, cd_repo: str, openssl: str, update:
 
 
 # --------------------------------------------------------------------------
+# The App a second time, for the deploy runner set
+# --------------------------------------------------------------------------
+
+RUNNERS_PREFIX = "global-arc-global-arc-runner-"
+
+
+def sync_runners_copy(kubectl: list, namespace: str, openssl: str, cluster: str) -> str:
+    """Store the App as the core stack's runner sets read it, when it can
+    register runners. Returns "" (not stored: it says why), "kept" (already
+    in step) or "written"."""
+    data = read_secret(kubectl, namespace, SECRET_NAME)
+    app_id = stored(data or {}, "data.githubAppID")
+    installation_id = stored(data or {}, "data.githubAppInstallationID")
+    pem = stored(data or {}, "data.githubAppPrivateKey")
+    if not (app_id.isdigit() and installation_id.isdigit() and pem.strip()):
+        return ""  # no App, or not whole: the App check says so
+    app = app_tools.github("GET", "/app", "asking GitHub about the App",
+                           token=app_jwt(openssl, app_id, pem)) or {}
+    owner = app.get("owner") or {}
+    login = str(owner.get("login") or "")
+    turn_on = f'"install_arc": true and "github_org": "{login.lower()}" in stacks/{cluster}.json'
+    if owner.get("type") != "Organization":
+        ok("Runners: the App belongs to a personal account, which has no runners of its own to register. "
+           'Leave "install_arc": false in the stack file.')
+        return ""
+    if (app.get("permissions") or {}).get(app_tools.RUNNERS_PERMISSION) != "write":
+        ok(f"Runners: this App may not register runners on {login} (it was made before the setup asked for "
+           "that). Leave \"install_arc\": false in the stack file, or make a new App that can: "
+           "examples/k3s/setup.sh --replace-app.")
+        return ""
+    name = RUNNERS_PREFIX + login.lower()
+    # As the store holds every document: each value the base64 of the text,
+    # under the key data.<name> (create-app.py, build_secret_manifest).
+    values = {"data.github_app_id": app_tools.b64text(app_id),
+              "data.github_app_installation_id": app_tools.b64text(installation_id),
+              "data.github_app_private_key": app_tools.b64text(pem),
+              "data.github_org_url": app_tools.b64text(f"https://github.com/{login}")}
+    have = read_secret(kubectl, namespace, name)
+    if have is not None and all(have.get(key) == app_tools.b64text(value) for key, value in values.items()):
+        ok(f"Runners: the App is stored for the deploy runner set too ({name}). It installs with {turn_on}.")
+        return "kept"
+    # Through stdin: the key is never an argument.
+    manifest = {"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
+                "metadata": {"name": name, "namespace": namespace}, "stringData": values}
+    code, out, err = app_tools.run(kubectl + ["apply", "--filename", "-"],
+                                   stdin=json.dumps(manifest).encode("utf-8"), timeout=30)
+    if code != 0:
+        raise app_tools.Fail(f"kubectl could not store the App for the runner set (the Secret {name} in "
+                             f"{namespace}):\n  {err or out}")
+    ok(f"Runners: the App can register runners on {login}, and is now stored for the deploy runner set too "
+       f"({name}). The runner controller and one deploy runner set install with {turn_on}.")
+    return "written"
+
+
+# --------------------------------------------------------------------------
 # Argo CD
 # --------------------------------------------------------------------------
 
@@ -387,7 +452,9 @@ def main(argv=None) -> int:
     parser.add_argument("--namespace", default="gom-local-secrets", type=app_tools.parse_namespace,
                         help="the secret store's namespace (default: %(default)s)")
     parser.add_argument("--kubeconfig", metavar="PATH", help="kubeconfig file to pass to kubectl")
-    parser.add_argument("--only", choices=("app", "argocd"), help="one of the two checks only")
+    parser.add_argument("--only", choices=("app", "argocd", "runners"),
+                        help="one of the two checks only; runners: no check, store the App for the deploy "
+                             "runner set when it can register runners")
     parser.add_argument("--update-installation-id", action="store_true",
                         help="when the App was installed again, write its new installation id into the Secret")
     parser.add_argument("--sync-argocd-copy", action="store_true",
@@ -398,6 +465,9 @@ def main(argv=None) -> int:
         kubectl = [tools["kubectl"]]
         if args.kubeconfig:
             kubectl += ["--kubeconfig", args.kubeconfig]
+        if args.only == "runners":
+            sync_runners_copy(kubectl, args.namespace, tools["openssl"], args.cluster)
+            return 1 if problems else 0
         if args.only != "argocd":
             print("The GitHub App", flush=True)
             check_app(kubectl, args.namespace, args.cd_repo, tools["openssl"], args.update_installation_id)

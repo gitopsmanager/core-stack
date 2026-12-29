@@ -183,8 +183,17 @@ def recorded(cd_root, cluster):
     return found
 
 
+# Where the default deploy set runs without the subscription's build set: the
+# general pool, which every cluster has (Traefik runs there). The runners' own
+# pool, sku=arc, comes with the subscription's cluster layout; the bootstraps'
+# from-nothing clusters do not make one, and a set placed there would never
+# start. With the build set the default is left to the values file (arc).
+FREE_DEPLOY_SKU = "general"
+
+
 def defaults(org, cloud, build_name, deploy_name, group, build_available):
-    out = [{"kind": "deploy", "name": deploy_name or default_name(cloud, "deploy"), "group": group}]
+    out = [{"kind": "deploy", "name": deploy_name or default_name(cloud, "deploy"), "group": group,
+            "sku": "" if build_available else FREE_DEPLOY_SKU}]
     if build_available:
         out.insert(0, {"kind": "build", "name": build_name or default_name(cloud, "build"), "group": group})
     return [check_instance(org, i) for i in out]

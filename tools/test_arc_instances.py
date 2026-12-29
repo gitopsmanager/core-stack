@@ -35,9 +35,15 @@ class ArcInstancesTest(unittest.TestCase):
         self.assertIn("shared.enabled=true", bases[0]["set_typed_values"])
         self.assertEqual([(i["kind"], i["name"]) for i in inst],
                          [("build", "aws-linux-self-hosted-build-runner"), ("deploy", "aws-linux-self-hosted-deploy-runner")])
-        # The public copy has no build set.
+        # With the build set, the deploy set's pool is the values file's (arc).
+        self.assertNotIn("tolerations[0].value", inst[1]["set_values"])
+        # The public copy has no build set, and its deploy set goes on the
+        # general pool: a from-nothing cluster has no pool for runners.
         _, inst = ai.plan(args(build_available=False))
         self.assertEqual([i["kind"] for i in inst], ["deploy"])
+        self.assertIn("instance.sku=general", inst[0]["set_values"])
+        self.assertIn("deploy.template.spec.tolerations[0].value=general", inst[0]["set_values"])
+        self.assertIn("deploy.listenerTemplate.spec.tolerations[0].value=general", inst[0]["set_values"])
 
     def test_add_given_instances(self):
         given = [{"kind": "build", "name": "big-builds", "group": "Builders", "labels": "gpu, large",

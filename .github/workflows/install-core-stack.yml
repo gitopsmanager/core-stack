@@ -229,11 +229,62 @@ jobs:
           OIDC_SECRET_STORE: ${{ fromJSON(needs.resolve.outputs.config).oidc_secret_store }}
         run: python3 tools/headlamp_check.py
 
+  # With install_arc on (the default): the runner controller is installed,
+  # and one deploy runner set for the stack file's github_org, which registers
+  # on that organisation as a GitHub App read from the cloud's secret store
+  # (global-arc-global-arc-runner-<org>; on Google Cloud gkemanager-bootstrap's
+  # create-apps.sh stores it). Without it the runner set never becomes
+  # healthy, and the run fails on it after the controller has installed and
+  # before the example app. So it is looked for first, as Headlamp's sign-in
+  # is: when it is not there, or that cannot be told, the run stops here,
+  # saying the ways on (tools/arc_check.py). The build runner set is the
+  # subscription's and is not part of this.
+  arc-check:
+    name: Runners' GitHub App check
+    needs: resolve
+    if: ${{ fromJSON(needs.resolve.outputs.config).install_arc }}
+    runs-on: ${{ fromJSON(needs.resolve.outputs.config).runs_on }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Cloud login (the secret store)
+        uses: ./.github/actions/cloud-login
+        with:
+          cloud: ${{ fromJSON(needs.resolve.outputs.config).cloud }}
+          aws_region: ${{ fromJSON(needs.resolve.outputs.config).secrets_region != '' && fromJSON(needs.resolve.outputs.config).secrets_region || fromJSON(needs.resolve.outputs.config).aws_region }}
+          aws_auth: ${{ fromJSON(needs.resolve.outputs.config).aws_auth }}
+          aws_role_arn: ${{ fromJSON(needs.resolve.outputs.config).aws_auth == 'oidc' && fromJSON(needs.resolve.outputs.config).secrets_role_arn || '' }}
+          azure_auth: ${{ fromJSON(needs.resolve.outputs.config).azure_auth }}
+          azure_client_id: ${{ fromJSON(needs.resolve.outputs.config).azure_client_id }}
+          azure_tenant_id: ${{ fromJSON(needs.resolve.outputs.config).azure_tenant_id }}
+          azure_subscription_id: ${{ fromJSON(needs.resolve.outputs.config).azure_subscription_id }}
+          gcp_auth: ${{ fromJSON(needs.resolve.outputs.config).gcp_auth }}
+          gcp_project: ${{ fromJSON(needs.resolve.outputs.config).gcp_project }}
+          gcp_workload_identity_provider: ${{ fromJSON(needs.resolve.outputs.config).gcp_workload_identity_provider }}
+          gcp_service_account: ${{ fromJSON(needs.resolve.outputs.config).gcp_service_account }}
+
+      - name: The runners' GitHub App
+        shell: bash
+        env:
+          CLOUD: ${{ fromJSON(needs.resolve.outputs.config).cloud }}
+          CLUSTER: ${{ fromJSON(needs.resolve.outputs.config).cluster }}
+          GITHUB_ORG: ${{ fromJSON(needs.resolve.outputs.config).github_org }}
+          SECRETS_REGION: ${{ fromJSON(needs.resolve.outputs.config).secrets_region }}
+          AWS_REGION_INPUT: ${{ fromJSON(needs.resolve.outputs.config).aws_region }}
+          KEY_VAULT_NAME: ${{ fromJSON(needs.resolve.outputs.config).key_vault_name }}
+          GCP_SECRETS_PROJECT: ${{ fromJSON(needs.resolve.outputs.config).gcp_secrets_project }}
+          GCP_PROJECT: ${{ fromJSON(needs.resolve.outputs.config).gcp_project }}
+        run: python3 tools/arc_check.py
+
   # Not after a failed check; a check that does not apply is skipped (the
-  # cluster check on a cloud, the Headlamp check with install_headlamp off).
+  # cluster check on a cloud, the Headlamp check with install_headlamp off,
+  # the runners' App check with install_arc off).
   install:
-    needs: [resolve, cluster-check, headlamp-check]
-    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.cluster-check.result != 'failure' && needs.headlamp-check.result != 'failure' }}
+    needs: [resolve, cluster-check, headlamp-check, arc-check]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.cluster-check.result != 'failure' && needs.headlamp-check.result != 'failure' && needs.arc-check.result != 'failure' }}
     uses: ./.github/workflows/core-stack.yml
     with:
       runs_on: ${{ fromJSON(needs.resolve.outputs.config).runs_on }}

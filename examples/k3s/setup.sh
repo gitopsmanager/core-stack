@@ -781,6 +781,14 @@ else
     || error "The GitHub App was not set up. Fix what it reports and run this again."
 fi
 
+# The same App a second time, where the core stack's deploy runner set reads
+# the App it registers with (install_arc in the stack file). Only an
+# organization's App that may register runners; otherwise this says why not
+# and stores nothing. Here, on every run, so the copy follows the App however
+# it got into the store: made now, replaced, kept, or loaded from a file.
+python3 "$(native_path "$SCRIPT_DIR/check-cluster.py")" "${APP_ARGS[@]}" --cluster "$CLUSTER" --only runners \
+  || warn "The App could not be stored for the deploy runner set. See above. Leave \"install_arc\": false in the stack file until it is."
+
 # =============================================================================
 # 4. HEADLAMP SIGN-IN
 # =============================================================================

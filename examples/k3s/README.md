@@ -369,6 +369,29 @@ in the browser, and each can do one thing only:
 | The GitHub App | Click **Create GitHub App**, then install it on your CD repo only | Write to that one repo. The setup checks, and does not go on if the App was installed on all repositories or on any other repo |
 | The runner | Copy a registration code from your core-stack repo's **Settings -> Actions -> Runners -> New self-hosted runner** page and paste it | Register a runner on that one repo, for an hour |
 
+**Runners on the cluster are off, and can be turned on for an organization.**
+`"install_arc": true` installs the GitHub Actions runner controller and one
+deploy runner set, which a workflow in your organization uses with
+`runs-on: local-linux-self-hosted-deploy-runner`. A runner set registers on
+GitHub as a GitHub App, and here it is the same App:
+
+- **An organization.** The App the setup creates also asks for one
+  organization permission, self-hosted runners: write, and the setup stores
+  the App a second time where the runner set reads it. It says so, and says
+  what to put in the stack file: `"install_arc": true` and
+  `"github_org": "<your-org>"`.
+- **A personal account.** It has no runners of its own to register. Leave
+  `"install_arc": false`.
+- **An App made before the setup asked for that permission.** Leave it off,
+  or make a new App with `setup.sh --replace-app`.
+
+The install looks for the stored App first and stops, before installing
+anything, when `install_arc` is on and it is not there. One App for the CD
+repo and for the runners is for a test cluster on your own computer; the
+cloud bootstraps keep two. The build runner set, which builds container
+images on the cluster, is a paid feature of GitOps Manager and is not
+installed.
+
 **Headlamp follows the stack file.** With `"install_headlamp": false` the
 setup asks nothing of Azure and skips the Headlamp step below. Otherwise it
 needs the Azure CLI signed in to an Entra tenant you administer, and runs

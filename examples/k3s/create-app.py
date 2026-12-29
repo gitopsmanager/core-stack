@@ -12,7 +12,11 @@ This script makes one and puts it where the stack expects to find it:
   1. It opens your browser on a GitHub page that asks you to confirm a new
      private App (contents: write, pull requests: write, metadata: read,
      no webhook). The App settings come from app-manifest.json beside this
-     script.
+     script. With --org the App also asks for one organization permission,
+     self-hosted runners: write, so that the same App can register a deploy
+     runner set on the cluster (install_arc in the stack file; the setup
+     stores the App a second time for it, see check-cluster.py). A personal
+     account has no runners of its own to register, so there it is left out.
   2. It opens a second GitHub page where you install the App on your CD
      repo, and waits until GitHub shows the App is installed on that repo
      and on no other. An installation on all repositories, or on any other
@@ -155,8 +159,13 @@ def app_settings_url(org: str | None, slug: str) -> str:
     return f"https://github.com/settings/apps/{slug}"
 
 
-def build_manifest(template: dict, name: str, redirect_url: str) -> dict:
-    """The template with name and redirect_url filled in.
+RUNNERS_PERMISSION = "organization_self_hosted_runners"
+
+
+def build_manifest(template: dict, name: str, redirect_url: str,
+                   org: str | None = None) -> dict:
+    """The template with name and redirect_url filled in, and for an
+    organization the one permission a runner set registers with.
 
     There is deliberately no hook_attributes block: the App has no webhook.
     If GitHub ever refuses a manifest without one, add
@@ -166,6 +175,10 @@ def build_manifest(template: dict, name: str, redirect_url: str) -> dict:
     manifest = dict(template)
     manifest["name"] = name
     manifest["redirect_url"] = redirect_url
+    if org:
+        manifest["default_permissions"] = dict(
+            template.get("default_permissions") or {},
+            **{RUNNERS_PERMISSION: "write"})
     return manifest
 
 
@@ -591,7 +604,7 @@ def create_app(template: dict, app_name: str, org: str | None,
     try:
         port = server.server_address[1]
         local = f"http://127.0.0.1:{port}"
-        manifest = build_manifest(template, app_name, f"{local}/callback")
+        manifest = build_manifest(template, app_name, f"{local}/callback", org)
         server.start_page = build_start_page(manifest, new_app_url(org, state))
         server.state = state
         server.timeout = 0.5
@@ -761,6 +774,13 @@ def main(argv=None) -> int:
             say(f"       - {repo}")
         say('     Then click "Install". Any other choice is not accepted: the')
         say("     App must reach this one repo and nothing else.")
+        if args.org:
+            say()
+            say("GitHub also lists one organization permission, self-hosted "
+                "runners: with it the")
+            say(f"same App can register a deploy runner set on {args.org} "
+                "from this cluster")
+            say('("install_arc" in the stack file). It reaches no repo by it.')
         say()
         if not args.no_prompt:
             try:
