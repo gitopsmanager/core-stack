@@ -394,6 +394,7 @@ jobs:
       oidc_scopes: ${{ fromJSON(needs.resolve.outputs.config).oidc_scopes }}
       oidc_use_access_token: ${{ fromJSON(needs.resolve.outputs.config).oidc_use_access_token }}
       oidc_secret_store: ${{ fromJSON(needs.resolve.outputs.config).oidc_secret_store }}
+      container_registry: ${{ fromJSON(needs.resolve.outputs.config).container_registry }}
       github_org: ${{ fromJSON(needs.resolve.outputs.config).github_org }}
       arc_mode: ${{ fromJSON(needs.resolve.outputs.config).arc_mode }}
       arc_instances: ${{ fromJSON(needs.resolve.outputs.config).arc_instances }}

@@ -301,6 +301,11 @@
       "default": "",
       "required": false
     },
+    "container_registry": {
+      "type": "string",
+      "default": "",
+      "required": false
+    },
     "github_org": {
       "type": "string",
       "default": "",

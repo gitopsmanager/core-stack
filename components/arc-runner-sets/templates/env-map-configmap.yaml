@@ -2,12 +2,20 @@
 # SPDX-License-Identifier: Apache-2.0
 {{- if and .Values.shared.enabled .Values.envMap.create }}
 # The deploy runners' ENV_MAP. Off by default: the agent writes the real map
-# here, and a rendered copy would be put back over it on every sync.
+# here, and a rendered copy would be put back over it on every sync. With
+# envMap.environment set, the map is this one cluster's (the free stack, where
+# nothing else writes it); otherwise envMap.data as given.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: env-map
   namespace: {{ .Release.Namespace }}
 data:
+{{- if .Values.envMap.environment }}
+{{- $cluster := dict "cluster" .Values.global.gom.cluster "cloud" .Values.global.gom.cloud "dns_zone" .Values.envMap.dnsZone "container_registry" .Values.envMap.containerRegistry "uami_map" (list) }}
+{{- $map := dict .Values.envMap.environment (dict "cluster_count" 1 "clusters" (list $cluster)) }}
+  ENV_MAP: {{ printf "%s\n" ($map | toPrettyJson) | quote }}
+{{- else }}
   ENV_MAP: {{ .Values.envMap.data | quote }}
+{{- end }}
 {{- end }}

@@ -116,10 +116,20 @@ def common_values(cloud, cluster, zone_prefix, org, arc_push_client_id):
     return v
 
 
-def base_item(org, cloud, cluster, zone_prefix, arc_push_client_id):
+def base_item(org, cloud, cluster, zone_prefix, arc_push_client_id, env_map=None):
+    """env_map: (environment, dns zone, container registry) when the release
+    must write the deploy runners' env-map ConfigMap itself. Without the
+    subscription nothing else writes it, and a runner pod does not start
+    without it."""
+    v = common_values(cloud, cluster, zone_prefix, org, arc_push_client_id)
+    t = ["shared.enabled=true", "build.enabled=false", "deploy.enabled=false"]
+    if env_map:
+        environment, dns_zone, registry = env_map
+        v += [f"envMap.environment={environment}", f"envMap.dnsZone={dns_zone}",
+              f"envMap.containerRegistry={registry}"]
+        t.append("envMap.create=true")
     return {"org": org, "release": base_release(org), "namespace": f"arc-{org}",
-            "set_values": "\n".join(common_values(cloud, cluster, zone_prefix, org, arc_push_client_id)),
-            "set_typed_values": "shared.enabled=true\nbuild.enabled=false\ndeploy.enabled=false"}
+            "set_values": "\n".join(v), "set_typed_values": "\n".join(t)}
 
 
 def placement(prefix, sku):
@@ -211,9 +221,14 @@ def plan(a):
         wanted = recorded(a.cd_root, a.cluster)
         if org not in wanted:
             wanted[org] = defaults(org, a.cloud, a.build_name, a.deploy_name, a.group, a.build_available)
+    # Without the subscription nothing else writes the deploy runners' env map.
+    environment = (getattr(a, "environment", "") or "").strip()
+    env_map = None
+    if not a.build_available and environment:
+        env_map = (environment, getattr(a, "dns_zone", "") or "", getattr(a, "container_registry", "") or "")
     bases, instances, seen = [], [], set()
     for o in sorted(wanted):
-        bases.append(base_item(o, a.cloud, a.cluster, a.zone_prefix, a.arc_push_client_id))
+        bases.append(base_item(o, a.cloud, a.cluster, a.zone_prefix, a.arc_push_client_id, env_map))
         for i in wanted[o]:
             item = instance_item(i, a.cloud, a.cluster, a.zone_prefix, a.arc_push_client_id)
             need(item["release"] not in seen, f"{o}: two instances named {i['name']}")
@@ -237,6 +252,9 @@ def main():
     q.add_argument("--build-name", default="")
     q.add_argument("--deploy-name", default="")
     q.add_argument("--group", default="")
+    q.add_argument("--environment", default="", help="for the env map written without the subscription")
+    q.add_argument("--dns-zone", default="")
+    q.add_argument("--container-registry", default="")
     q.add_argument("--build-available", action="store_true",
                    help="the build set's values (values-subscription.yaml) are in this release")
     a = p.parse_args()

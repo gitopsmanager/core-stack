@@ -70,6 +70,16 @@ on:
         description: The zone's prefix, e.g. use-dev. Names the zone certificate the runners trust.
         type: string
         required: true
+      dns_zone:
+        description: "Without the subscription: the cluster's DNS zone, for the env map the deploy runners read (ConfigMap env-map)."
+        type: string
+        required: false
+        default: ""
+      container_registry:
+        description: "Without the subscription: the registry the cluster pulls images from, for the env map the deploy runners read. Empty: example_app_registry."
+        type: string
+        required: false
+        default: ""
       github_org:
         description: The GitHub organisation, e.g. client. The namespace is arc-<github_org>.
         type: string
@@ -321,14 +331,21 @@ jobs:
           BUILD_NAME: ${{ inputs.build_runner_name }}
           DEPLOY_NAME: ${{ inputs.deploy_runner_name }}
           GROUP: ${{ inputs.runner_group }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          DNS_ZONE: ${{ inputs.dns_zone }}
+          REGISTRY: ${{ inputs.container_registry }}
         run: |
           set -euo pipefail
           # The build set is the subscription's (values-subscription.yaml).
+          # Without it the planner also has the organisation's release write
+          # the deploy runners' env map (this one cluster), which the GUI
+          # writes otherwise.
           build=()
           [ -f core-stack/components/arc-runner-sets/values-subscription.yaml ] && build=(--build-available)
           python3 core-stack/tools/arc_instances.py plan --cd-root cd --cluster "$CLUSTER" --cloud "$CLOUD" \
             --mode "${MODE:-all}" --org "$ORG" --zone-prefix "$ZONE_PREFIX" --arc-push-client-id "$PUSH_ID" \
             --instances "$INSTANCES" --build-name "$BUILD_NAME" --deploy-name "$DEPLOY_NAME" --group "$GROUP" \
+            --environment "$ENVIRONMENT" --dns-zone "$DNS_ZONE" --container-registry "$REGISTRY" \
             "${build[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Each organisation's shared release first: its instances use its secrets

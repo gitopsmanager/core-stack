@@ -305,6 +305,11 @@ on:
         type: string
         required: false
         default: ""
+      container_registry:
+        description: 'Without the subscription: the registry the cluster pulls images from, for the env map the deploy runners read. Empty: example_app_registry.'
+        type: string
+        required: false
+        default: ""
       github_org:
         description: The GitHub organisation, e.g. client. The namespace is arc-<github_org>.
         type: string
@@ -1140,6 +1145,8 @@ jobs:
       requested_by: ${{ inputs.requested_by }}
       request_id: ${{ inputs.request_id }}
       zone_prefix: ${{ inputs.zone_prefix }}
+      dns_zone: ${{ inputs.dns_zone }}
+      container_registry: ${{ inputs.container_registry }}
       github_org: ${{ inputs.github_org }}
       arc_mode: ${{ inputs.arc_mode }}
       arc_instances: ${{ inputs.arc_instances }}

@@ -188,6 +188,11 @@ def main():
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", cfg.get("cd_app_key_secret", "")):
         fail(f"cd_app_key_secret must be a repository secret's name; got {cfg.get('cd_app_key_secret')!r}")
 
+    # The registry in the deploy runners' env map (arc-runner-sets, without
+    # the subscription): the example app's, unless the file names another.
+    if not cfg.get("container_registry"):
+        cfg["container_registry"] = cfg.get("example_app_registry", "")
+
     # The example app (install-core-stack.yml's last job), when asked for:
     # what its workflow needs that is not a setting as written. The CD repo in
     # two parts, and the environment map the deploy reads: this one cluster.

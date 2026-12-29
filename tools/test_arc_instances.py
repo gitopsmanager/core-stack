@@ -15,7 +15,8 @@ import arc_instances as ai  # noqa: E402
 
 def args(**kw):
     d = dict(cd_root="", cluster="use-dev-eks1", cloud="aws", mode="add", org="client", zone_prefix="use-dev",
-             arc_push_client_id="", instances="", build_name="", deploy_name="", group="", build_available=True)
+             arc_push_client_id="", instances="", build_name="", deploy_name="", group="", build_available=True,
+             environment="dev", dns_zone="dev.example.com", container_registry="registry.example.com/client")
     d.update(kw)
     return argparse.Namespace(**d)
 
@@ -115,6 +116,21 @@ class ArcInstancesTest(unittest.TestCase):
         self.assertIn("global.gom.azure.arcPushClientId=0000-1111", inst[0]["set_values"])
         self.assertIn("azure-linux-self-hosted-build-runner", inst[0]["name"])
 
+    def test_env_map_only_without_the_subscription(self):
+        # With the subscription the GUI writes the env map: nothing is set.
+        bases, _ = ai.plan(args())
+        self.assertNotIn("envMap", bases[0]["set_values"] + bases[0]["set_typed_values"])
+        # Without it the organisation's release writes this cluster's map.
+        bases, inst = ai.plan(args(build_available=False))
+        self.assertIn("envMap.create=true", bases[0]["set_typed_values"].splitlines())
+        for line in ("envMap.environment=dev", "envMap.dnsZone=dev.example.com",
+                     "envMap.containerRegistry=registry.example.com/client"):
+            self.assertIn(line, bases[0]["set_values"].splitlines())
+        self.assertNotIn("envMap", inst[0]["set_values"] + inst[0]["set_typed_values"])
+        # No environment given (an older caller): left alone.
+        bases, _ = ai.plan(args(build_available=False, environment=""))
+        self.assertNotIn("envMap", bases[0]["set_values"] + bases[0]["set_typed_values"])
+
     def test_local_cluster_from_the_command_line(self):
         # The install passes --cloud local for k3s: the command must take it.
         import contextlib
@@ -122,7 +138,8 @@ class ArcInstancesTest(unittest.TestCase):
         from unittest import mock
         with tempfile.TemporaryDirectory() as root:
             argv = ["arc_instances.py", "plan", "--cd-root", root, "--cluster", "k3s-local", "--cloud", "local",
-                    "--mode", "all", "--org", "client", "--zone-prefix", "k3s"]
+                    "--mode", "all", "--org", "client", "--zone-prefix", "k3s",
+                    "--environment", "dev", "--dns-zone", "k3s.example.com", "--container-registry", "gom-registry:5000"]
             out = io.StringIO()
             with mock.patch.object(sys, "argv", argv), mock.patch.dict(os.environ, clear=False) as env, \
                     contextlib.redirect_stdout(out):

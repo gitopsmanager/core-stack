@@ -130,10 +130,18 @@ runnerServiceAccount:
 # The deploy runners read ENV_MAP from the env-map ConfigMap. The agent keeps
 # that ConfigMap up to date with the client's environment map, so it is NOT
 # rendered by default: rendered here, Argo CD would put "{}" back over the
-# live map on every sync. Turn on only where nothing else writes it.
+# live map on every sync. Turn on only where nothing else writes it: the
+# install does, without the subscription (tools/arc_instances.py), and gives
+# the three values below, from which the map is this one cluster's:
+#   { <environment>: { cluster_count: 1, clusters: [ { cluster, cloud,
+#     dns_zone, container_registry, uami_map: [] } ] } }
+# Without `environment`, the ConfigMap holds `data` as given.
 envMap:
   create: false
   data: "{}"
+  environment: ""
+  dnsZone: ""
+  containerRegistry: ""
 
 build:
   # The subscription's build set (values-subscription.yaml). Off here.
