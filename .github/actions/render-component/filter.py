@@ -7,7 +7,8 @@
 
 Every document is parsed (PyYAML), so the checks see objects, not lines. The
 documents that are kept are written out byte for byte, so the output is
-exactly what Helm rendered, minus the dropped ones.
+exactly what Helm rendered, minus the dropped ones and except for the
+quantities in 3.
 
 1. Drop. render-drop.yaml (beside the chart's Chart.yaml, optional) lists
    upstream objects the wrapper replaces with its own, for example a Secret
@@ -27,10 +28,32 @@ exactly what Helm rendered, minus the dropped ones.
    Secret that carries data or stringData fails the render: its value would
    be in git. Secrets come from External Secrets.
 
+3. Quantities. Kubernetes saves a CPU or memory size in its shortest form
+   (1000m as 1, 2048Mi as 2Gi). An operator that saves its own custom
+   resource back (ECK does) then holds "1" where git holds "1000m", and Argo
+   CD, which does not know that field of a custom resource is a size, reports
+   the object OutOfSync for ever. So under every resources.requests and
+   resources.limits, in any kind, a size is written the way Kubernetes would
+   save it:
+
+       1000m, 2000m     ->  "1", "2"      thousandths that make a whole
+       1024Mi, 2048Mi   ->  1Gi, 2Gi      a whole number of the next unit up
+       0.5, 1.5         ->  500m, 1500m   a fraction, as thousandths
+       1.5Gi            ->  1536Mi        a fraction, in the next unit down
+
+   Anything else (500m, 1500m, 1000Mi, 10Gi) is already the short form and
+   is left alone, and so is every value outside requests and limits. Only the
+   one line is edited, and the edited document is parsed again: it must be
+   the original with those values changed and nothing else. When it is not
+   (the chart wrote the map on one line, say), the document is left as Helm
+   rendered it and a ::warning:: names the object and the values.
+
 Exits 1, with ::error:: lines for GitHub, on any failure.
 """
+import copy
 import re
 import sys
+from fractions import Fraction
 
 import yaml
 
@@ -94,6 +117,150 @@ def secret_carries_data(o):
     return o.get("kind") == "Secret" and str(o.get("apiVersion", "v1")) == "v1" and bool(o.get("data") or o.get("stringData"))
 
 
+# --------------------------------------------------------------------------
+# Quantities
+# --------------------------------------------------------------------------
+
+BINARY = ["Ki", "Mi", "Gi", "Ti", "Pi", "Ei"]
+QUANTITY = re.compile(r"^([0-9]+)(?:\.([0-9]+))?(m|Ki|Mi|Gi|Ti|Pi|Ei)?$")
+# One "key: value" line, the value a number with an optional unit, quoted or not.
+QUANTITY_LINE = re.compile(
+    r"^(?P<pre>[ \t]*(?:-[ \t]+)?(?P<key>[A-Za-z0-9_./-]+):[ \t]+)(?P<q>[\"']?)(?P<value>[0-9][0-9.]*[A-Za-z]*)(?P=q)"
+    r"(?P<post>[ \t]*(?:#.*)?)$")
+
+
+def short_form(value):
+    """The size as Kubernetes saves it, or None when it is already that (or
+    is a form this does not handle: it is then left as written)."""
+    m = QUANTITY.match(str(value))
+    if not m:
+        return None
+    whole, fraction, unit = m.group(1), m.group(2), m.group(3)
+    number = Fraction(f"{whole}.{fraction}") if fraction else Fraction(int(whole))
+    if unit == "m":
+        # Thousandths that make a whole number.
+        if fraction or number == 0 or number % 1000 or number >= 1000000:
+            return None
+        return str(int(number // 1000))
+    if unit is None:
+        # A fraction, as thousandths; a whole number is already short.
+        if not fraction:
+            return None
+        milli = number * 1000
+        if milli.denominator != 1 or milli == 0:
+            return None
+        return str(int(milli // 1000)) if milli % 1000 == 0 else f"{int(milli)}m"
+    i = BINARY.index(unit)
+    if number == 0:
+        return None
+    start = (number, i)
+    while number.denominator != 1 and i > 0:
+        number, i = number * 1024, i - 1
+    if number.denominator != 1:
+        return None
+    while number % 1024 == 0 and i < len(BINARY) - 1:
+        number, i = number // 1024, i + 1
+    if (number, i) == start:
+        return None
+    return f"{int(number)}{BINARY[i]}"
+
+
+def quantity_changes(obj, path=""):
+    """Every size under a resources.requests or resources.limits that is not
+    in its short form: (path, key, old, new), in the object's own order."""
+    found = []
+    if isinstance(obj, dict):
+        resources = obj.get("resources")
+        if isinstance(resources, dict):
+            for section in ("requests", "limits"):
+                sizes = resources.get(section)
+                if isinstance(sizes, dict):
+                    for key, value in sizes.items():
+                        if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+                            continue
+                        new = short_form(value)
+                        if new is not None:
+                            found.append((f"{path}/resources/{section}", key, value, new))
+        for key, value in obj.items():
+            found.extend(quantity_changes(value, f"{path}/{key}"))
+    elif isinstance(obj, list):
+        for i, value in enumerate(obj):
+            found.extend(quantity_changes(value, f"{path}[{i}]"))
+    return found
+
+
+def with_short_forms(obj):
+    """A copy of the object with every such size in its short form."""
+    obj = copy.deepcopy(obj)
+
+    def walk(node):
+        if isinstance(node, dict):
+            resources = node.get("resources")
+            if isinstance(resources, dict):
+                for section in ("requests", "limits"):
+                    sizes = resources.get(section)
+                    if isinstance(sizes, dict):
+                        for key, value in list(sizes.items()):
+                            if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+                                continue
+                            new = short_form(value)
+                            if new is not None:
+                                sizes[key] = new
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(obj)
+    return obj
+
+
+SIZES_PARENT = re.compile(r"^[ \t]*(?:-[ \t]+)?(?:requests|limits):[ \t]*(?:#.*)?$")
+
+
+def under_sizes(lines, n):
+    """Is line n directly under a "requests:" or "limits:" line? The nearest
+    line above with less indentation must be one."""
+    indent = len(lines[n]) - len(lines[n].lstrip(" \t"))
+    for above in reversed(lines[:n]):
+        text = above.rstrip("\r\n")
+        if not text.strip() or text.lstrip().startswith("#"):
+            continue
+        if len(text) - len(text.lstrip(" \t")) < indent:
+            return bool(SIZES_PARENT.match(text))
+    return False
+
+
+def shorten_quantities(part, obj):
+    """The document's text with its sizes in short form. Returns (text,
+    changes made, changes that could not be made)."""
+    changes = quantity_changes(obj)
+    if not changes:
+        return part, [], []
+    keys = {key for _, key, _, _ in changes}
+    lines = part.splitlines(keepends=True)
+    for n, line in enumerate(lines):
+        body = line.rstrip("\r\n")
+        m = QUANTITY_LINE.match(body)
+        if not m or m.group("key") not in keys or not under_sizes(lines, n):
+            continue
+        new = short_form(m.group("value"))
+        if new is None:
+            continue
+        # A whole number stays a string: some custom resources refuse a number.
+        quote = m.group("q") or ('"' if new.isdigit() else "")
+        lines[n] = f"{m.group('pre')}{quote}{new}{quote}{m.group('post')}" + line[len(body):]
+    edited = "".join(lines)
+    try:
+        same = yaml.safe_load(edited) == with_short_forms(obj)
+    except yaml.YAMLError:
+        same = False
+    if not same:
+        return part, [], changes
+    return edited, changes, []
+
+
 def run(src, dst, drop_path=None):
     """Returns a list of error messages; writes dst only when there are none."""
     with open(src, encoding="utf-8") as f:
@@ -123,6 +290,15 @@ def run(src, dst, drop_path=None):
                               "Use an ExternalSecret; only an empty Secret an operator fills is allowed.")
             elif o.get("kind") == "Secret":
                 print(f"empty Secret allowed (filled on the cluster): {ident(o)}")
+        part, made, not_made = shorten_quantities(part, obj)
+        name = ident(obj) if isinstance(obj, dict) else "?"
+        for path, key, old, new in made:
+            print(f"quantity: {name} {path.lstrip('/')}/{key} {old} -> {new}")
+        if not_made:
+            listed = ", ".join(f"{path.lstrip('/')}/{key} {old} (Kubernetes saves {new})" for path, key, old, new in not_made)
+            print(f"::warning::{name}: a size is not in the form Kubernetes saves, and could not be rewritten "
+                  f"safely; it is left as rendered. If an operator saves this object back, Argo CD will report it "
+                  f"OutOfSync. Write the short form in the values: {listed}")
         kept.append(part)
 
     for i, entry in enumerate(drop):

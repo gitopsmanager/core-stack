@@ -659,7 +659,8 @@ GitHub has since changed: each line marked `[PROBLEM]` says what.
 
 A `[WARN]` about Argo CD does not stop the install. "Argo CD cannot read the
 CD repo" usually follows a problem with the App above and clears once that is
-put right.
+put right: the same run of `setup.sh` puts Argo CD's own copy of the App in
+step with the one in the cluster's secret store.
 
 **One component's job fails.** Fix the cause, then on the run's page choose
 **Re-run failed jobs**. The jobs that passed are not run again.

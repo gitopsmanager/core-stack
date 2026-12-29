@@ -68,6 +68,24 @@ them; the rules below are what reviewers check.
     it is caught.
   - **A value that spans lines** (a PEM) goes through `set_base64_values`, a
     JSON object the render base64-encodes.
+- **Sizes are rendered in the form Kubernetes saves.** Under every
+  `resources.requests` and `resources.limits`, in any kind, the render
+  rewrites a size to its short form: `1000m` becomes `"1"`, `1024Mi` becomes
+  `1Gi`, `0.5` becomes `500m`, `1.5Gi` becomes `1536Mi`. The amount is the
+  same; only the spelling changes. Sizes already short (`500m`, `1000Mi`,
+  `10Gi`) are left alone, and so is everything outside requests and limits.
+  - **Why:** Kubernetes keeps a size as a number and writes it back in one
+    spelling. An operator that re-saves its own custom resource (ECK does)
+    turns `1000m` into `1`. Argo CD compares custom resource fields as text,
+    so the app stays OutOfSync for ever and the install times out waiting for
+    Synced.
+  - **Each rewrite is logged** as a `quantity:` line in the render step.
+  - **A size the render cannot rewrite safely** is left as rendered, with a
+    warning that names the object. Write the short form in the values to
+    clear it.
+  - **An operator that saves sizes in its own spelling** would be put out of
+    sync by this. None in the stack does; if a new component shows
+    OutOfSync on a size, look here first.
 - **Ingress hosts** follow the agent's pattern,
   `<cluster>-<namespace>-<app>.<dnsZone>`, on Traefik's `websecure`, with the
   `dns-zone-certs` secret. Check each kmtemplate overlay for the exact host.

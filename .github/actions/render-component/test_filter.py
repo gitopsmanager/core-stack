@@ -248,5 +248,162 @@ class RenderShTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
 
 
+KIBANA = """\
+# Source: stack/templates/kibana.yaml
+apiVersion: kibana.k8s.elastic.co/v1
+kind: Kibana
+metadata:
+  name: kb
+  namespace: eck
+spec:
+  count: 1
+  config:
+    # Not a size: stays as written.
+    note: "cpu: 1000m"
+    cpu: 1000m
+  podTemplate:
+    spec:
+      containers:
+        - name: kibana
+          resources:
+            requests:
+              memory: 2000Mi
+              cpu: 25m
+            limits:
+              memory: 2048Mi  # two gigabytes
+              cpu: 1000m
+"""
+ELASTICSEARCH = """\
+apiVersion: elasticsearch.k8s.elastic.co/v1
+kind: Elasticsearch
+metadata:
+  name: es
+  namespace: eck
+spec:
+  nodeSets:
+    - name: master
+      podTemplate:
+        spec:
+          containers:
+            - name: elasticsearch
+              resources:
+                limits:
+                  cpu: '2000m'
+                  memory: 1.5Gi
+                requests:
+                  cpu: 0.5
+      volumeClaimTemplates:
+        - metadata:
+            name: elasticsearch-data
+          spec:
+            resources:
+              requests:
+                storage: 1024Gi
+"""
+ONE_LINE = """\
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flow
+  namespace: default
+spec:
+  template:
+    spec:
+      containers:
+        - name: c
+          resources: {limits: {cpu: 1000m, memory: 1Gi}}
+"""
+SHORT_ALREADY = """\
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fine
+spec:
+  template:
+    spec:
+      containers:
+        - name: c
+          resources:
+            requests: {cpu: 100m}
+            limits:
+              cpu: 500m
+              memory: 1000Mi
+"""
+
+
+class Quantities(unittest.TestCase):
+    def filtered(self, *docs):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = os.path.join(d, "in.yaml"), os.path.join(d, "out.yaml")
+            text = "".join("---\n" + doc for doc in docs)
+            with open(src, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+            log = io.StringIO()
+            with contextlib.redirect_stdout(log):
+                errors = flt.run(src, dst)
+            self.assertEqual(errors, [])
+            with open(dst, encoding="utf-8") as f:
+                return text, f.read(), log.getvalue()
+
+    def test_short_form(self):
+        cases = {"1000m": "1", "2000m": "2", "1024Mi": "1Gi", "2048Mi": "2Gi", "1048576Ki": "1Gi", "1024Gi": "1Ti",
+                 "0.5": "500m", "1.5": "1500m", "1.0": "1", "1.5Gi": "1536Mi", "0.25Gi": "256Mi"}
+        for written, saved in cases.items():
+            self.assertEqual(flt.short_form(written), saved, written)
+        for already in ("500m", "1500m", "100m", "1000Mi", "2000Mi", "1536Mi", "10Gi", "1", "2", "0", "0m",
+                        "1G", "1e3", "abc", "", "0.0005", "1000000m"):
+            self.assertIsNone(flt.short_form(already), already)
+        self.assertEqual(flt.short_form(0.5), "500m")
+        self.assertIsNone(flt.short_form(1000))
+
+    def test_a_custom_resource_is_rewritten_on_its_own_lines_only(self):
+        text, out, log = self.filtered(KIBANA)
+        expected = text.replace("              memory: 2048Mi  # two gigabytes", "              memory: 2Gi  # two gigabytes") \
+                       .replace("              cpu: 1000m\n", '              cpu: "1"\n')
+        self.assertEqual(out, expected)
+        # The two look-alikes under config are as written.
+        self.assertIn('    note: "cpu: 1000m"\n    cpu: 1000m\n', out)
+        self.assertIn("quantity: Kibana/eck/kb spec/podTemplate/spec/containers[0]/resources/limits/cpu 1000m -> 1", log)
+        self.assertNotIn("::warning::", log)
+
+    def test_quotes_fractions_and_storage(self):
+        _, out, _ = self.filtered(ELASTICSEARCH)
+        got = yaml_load(out)
+        container = got["spec"]["nodeSets"][0]["podTemplate"]["spec"]["containers"][0]["resources"]
+        self.assertEqual(container, {"limits": {"cpu": "2", "memory": "1536Mi"}, "requests": {"cpu": "500m"}})
+        self.assertIn("cpu: '2'\n", out)  # the chart's own quotes are kept
+        claim = got["spec"]["nodeSets"][0]["volumeClaimTemplates"][0]["spec"]["resources"]["requests"]
+        self.assertEqual(claim, {"storage": "1Ti"})
+
+    def test_short_already_is_byte_for_byte(self):
+        text, out, log = self.filtered(SHORT_ALREADY, CONFIGMAP)
+        self.assertEqual(out, text)
+        self.assertNotIn("quantity:", log)
+
+    def test_a_map_on_one_line_is_left_and_warned_about(self):
+        text, out, log = self.filtered(ONE_LINE, KIBANA)
+        self.assertIn("resources: {limits: {cpu: 1000m, memory: 1Gi}}", out)
+        self.assertIn("::warning::Deployment/default/flow", log)
+        self.assertIn("limits/cpu 1000m (Kubernetes saves 1)", log)
+        # The other document is still rewritten.
+        self.assertIn('cpu: "1"', out)
+
+    def test_a_look_alike_under_another_limits_is_never_half_done(self):
+        # A "limits:" that is not a container's: the text edit would touch it,
+        # the parsed check sees a value changed that should not be, and the
+        # document is left whole.
+        doc = KIBANA.replace("    cpu: 1000m\n  podTemplate", "    limits:\n      cpu: 1000m\n  podTemplate")
+        text, out, log = self.filtered(doc)
+        self.assertEqual(out, text)
+        self.assertIn("::warning::Kibana/eck/kb", log)
+
+
+def yaml_load(text):
+    import yaml
+    return [d for d in yaml.safe_load_all(text) if d][0]
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

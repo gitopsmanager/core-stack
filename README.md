@@ -411,6 +411,13 @@ An empty Secret, which an operator fills on the cluster, is allowed. An
 upstream object the wrapper replaces is listed in the component's
 `render-drop.yaml` and left out of the render.
 
+Sizes under `resources.requests` and `resources.limits` are written in the
+form Kubernetes saves (`1000m` becomes `"1"`, `1024Mi` becomes `1Gi`). The
+amount is the same. Without this, an operator that re-saves its own custom
+resource changes the spelling on the cluster, and Argo CD, which compares
+those fields as text, reports the app OutOfSync for ever. Each rewrite is
+logged in the render step.
+
 ## Before any component, on the cluster
 
 - **Argo CD,** with an AppProject `infra`, and read access to the CD repo:

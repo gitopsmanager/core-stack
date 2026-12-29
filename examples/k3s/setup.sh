@@ -953,8 +953,14 @@ fi
 
 # Does the stored admin password sign in, and can Argo CD read the CD repo?
 # Told, never fatal: the install itself talks to Argo CD through kubectl.
+# First, Argo CD's own copy of the GitHub App (argocd/repo-secret) is put in
+# step with the secret store when the two differ (--sync-argocd-copy):
+# Terraform writes that copy once and never again, and External Secrets takes
+# it over only when the core stack is installed. Without this, an App replaced
+# before the first install (--replace-app, or a new installation id) would
+# leave Argo CD with the old one, and the install could never sync.
 info "Argo CD sign-in"
-python3 "$(native_path "$SCRIPT_DIR/check-cluster.py")" "${APP_ARGS[@]}" --cluster "$CLUSTER" --only argocd \
+python3 "$(native_path "$SCRIPT_DIR/check-cluster.py")" "${APP_ARGS[@]}" --cluster "$CLUSTER" --only argocd --sync-argocd-copy \
   || warn "Argo CD's sign-in could not be checked. See above."
 
 # =============================================================================

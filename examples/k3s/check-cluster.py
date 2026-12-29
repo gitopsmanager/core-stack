@@ -32,6 +32,14 @@ What it checks:
     - the admin password in the secret store signs in to Argo CD
     - Argo CD can read the CD repo
 
+  With --sync-argocd-copy (the setup passes it; the install's check never
+  does) Argo CD's own copy of the App, the Secret repo-secret in the
+  namespace argocd, is first put in step with the secret store when the two
+  differ. Once the core stack is installed, External Secrets writes that copy
+  and is asked to do it now. Before that nothing else would: Terraform
+  writes the copy once and never again, so an App replaced before the first
+  install would leave Argo CD with the old one, unable to read the CD repo.
+
 It reads the App's key from the cluster and signs with openssl; the key is in
 a file of its own, in a folder only you can read, only while it signs. Argo
 CD is reached through kubectl (a port-forward to the argocd-server pod), so
@@ -249,6 +257,61 @@ def port_forward(kubectl: list, namespace: str):
     return None, 0
 
 
+APP_FIELDS = ("githubAppID", "githubAppInstallationID", "githubAppPrivateKey")
+
+
+def sync_argocd_copy(kubectl: list, store_namespace: str) -> str:
+    """Put Argo CD's copy of the GitHub App (argocd/repo-secret) in step with
+    the secret store. Returns what was done: "" (nothing to do), "asked"
+    (External Secrets was asked to write it now) or "written"."""
+    store = read_secret(kubectl, store_namespace, SECRET_NAME)
+    copy = read_secret(kubectl, "argocd", "repo-secret")
+    if not store or copy is None:
+        return ""  # no App yet, or Argo CD not installed yet: Terraform writes the copy
+    # A store value is base64 of what the copy's data holds.
+    wanted = {}
+    for field in APP_FIELDS:
+        try:
+            wanted[field] = base64.b64decode(store.get(f"data.{field}") or "").decode("ascii")
+        except (ValueError, UnicodeDecodeError):
+            wanted[field] = ""
+    if not all(wanted.values()):
+        return ""  # the store's Secret is not whole: the App check says so
+    if all(copy.get(field) == wanted[field] for field in APP_FIELDS):
+        return ""
+
+    # Is the copy External Secrets' to write? Not before the core stack is
+    # installed: then there is no such kind in the cluster, and kubectl fails.
+    code, out, _ = app_tools.run(kubectl + ["get", "externalsecrets.external-secrets.io", "repo-secret",
+                                            "--namespace", "argocd", "--ignore-not-found", "--output", "name"],
+                                 timeout=30)
+    if code == 0 and out:
+        code, out, err = app_tools.run(kubectl + ["annotate", "externalsecrets.external-secrets.io", "repo-secret",
+                                                  "--namespace", "argocd", f"force-sync={int(time.time())}",
+                                                  "--overwrite"], timeout=30)
+        if code != 0:
+            raise app_tools.Fail(f"kubectl could not ask External Secrets to write Argo CD's copy of the App:\n  {err or out}")
+        for _ in range(15):
+            time.sleep(2)
+            copy = read_secret(kubectl, "argocd", "repo-secret") or {}
+            if all(copy.get(field) == wanted[field] for field in APP_FIELDS):
+                break
+        ok("Argo CD's copy of the GitHub App differed from the secret store: External Secrets was asked to write it now")
+        return "asked"
+
+    # The three fields only, and through stdin: the key is never an argument.
+    manifest = {"apiVersion": "v1", "kind": "Secret",
+                "metadata": {"name": "repo-secret", "namespace": "argocd"},
+                "data": wanted}
+    code, out, err = app_tools.run(kubectl + ["apply", "--server-side", "--force-conflicts",
+                                              "--field-manager", "gom-k3s-setup", "--filename", "-"],
+                                   stdin=json.dumps(manifest).encode("utf-8"), timeout=30)
+    if code != 0:
+        raise app_tools.Fail(f"kubectl could not write Argo CD's copy of the GitHub App (the Secret repo-secret in argocd):\n  {err or out}")
+    ok("Argo CD's copy of the GitHub App differed from the secret store: written from the store")
+    return "written"
+
+
 def check_argocd(kubectl: list, store_namespace: str, cluster: str, cd_repo: str) -> None:
     code, out, _ = app_tools.run(kubectl + ["get", "deployment", "argocd-server", "--namespace", "argocd",
                                             "--ignore-not-found", "--output", "name"], timeout=30)
@@ -304,9 +367,9 @@ def check_argocd(kubectl: list, store_namespace: str, cluster: str, cd_repo: str
                 ok(f"Argo CD can read the CD repo {cd_repo}")
             else:
                 warn(f"Argo CD cannot read the CD repo {cd_repo}: {state.get('message') or state.get('status') or 'no answer'}.\n"
-                     "  It reads the repo as the GitHub App above. If the App was just put right, Argo CD's copy "
-                     "follows within the hour, or at once with: kubectl --namespace argocd annotate externalsecret "
-                     "--all force-sync=$(date +%s) --overwrite")
+                     "  It reads the repo as its own copy of the GitHub App above (the Secret repo-secret in the "
+                     "namespace argocd). If the App was just put right, run examples/k3s/setup.sh again: it puts "
+                     "that copy in step with the secret store.")
         if status == 200 and not seen:
             warn(f"Argo CD does not know the CD repo {cd_repo} yet. The argo-cd component adds it on its first install.")
     finally:
@@ -327,6 +390,8 @@ def main(argv=None) -> int:
     parser.add_argument("--only", choices=("app", "argocd"), help="one of the two checks only")
     parser.add_argument("--update-installation-id", action="store_true",
                         help="when the App was installed again, write its new installation id into the Secret")
+    parser.add_argument("--sync-argocd-copy", action="store_true",
+                        help="first put Argo CD's own copy of the App in step with the secret store, when the two differ")
     args = parser.parse_args(argv)
     try:
         tools = app_tools.find_tools()
@@ -338,6 +403,8 @@ def main(argv=None) -> int:
             check_app(kubectl, args.namespace, args.cd_repo, tools["openssl"], args.update_installation_id)
         if args.only != "app":
             print("Argo CD", flush=True)
+            if args.sync_argocd_copy and sync_argocd_copy(kubectl, args.namespace):
+                time.sleep(3)  # Argo CD reads the Secret again by itself
             check_argocd(kubectl, args.namespace, args.cluster, args.cd_repo)
     except app_tools.NetworkError as err:
         # No answer from GitHub is not the App being wrong.

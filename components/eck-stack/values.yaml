@@ -62,7 +62,7 @@ elasticsearch:
         cpu: 100m
       limits:
         memory: 2000Mi
-        cpu: 1000m
+        cpu: "1"
     storage:
       # Can grow (the class allows expansion), never shrink.
       size: 10Gi
@@ -75,7 +75,7 @@ elasticsearch:
         cpu: 100m
       limits:
         memory: 3000Mi
-        cpu: 1000m
+        cpu: "1"
     storage:
       size: 1000Gi
       storageClassName: default-retain
@@ -87,7 +87,7 @@ kibana:
       cpu: 25m
     limits:
       memory: 2000Mi
-      cpu: 1000m
+      cpu: "1"
 
 apmServer:
   resources:
@@ -96,7 +96,7 @@ apmServer:
       cpu: 200m
     limits:
       memory: 500Mi
-      cpu: 1000m
+      cpu: "1"
 
 # Filebeat on every node: container logs, through autodiscover hints. Its
 # config is kmtemplate's filebeat-config.yaml. Inline in the Beat, not in a
