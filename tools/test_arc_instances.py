@@ -115,6 +115,22 @@ class ArcInstancesTest(unittest.TestCase):
         self.assertIn("global.gom.azure.arcPushClientId=0000-1111", inst[0]["set_values"])
         self.assertIn("azure-linux-self-hosted-build-runner", inst[0]["name"])
 
+    def test_local_cluster_from_the_command_line(self):
+        # The install passes --cloud local for k3s: the command must take it.
+        import contextlib
+        import io
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root:
+            argv = ["arc_instances.py", "plan", "--cd-root", root, "--cluster", "k3s-local", "--cloud", "local",
+                    "--mode", "all", "--org", "client", "--zone-prefix", "k3s"]
+            out = io.StringIO()
+            with mock.patch.object(sys, "argv", argv), mock.patch.dict(os.environ, clear=False) as env, \
+                    contextlib.redirect_stdout(out):
+                env.pop("GITHUB_OUTPUT", None)
+                self.assertEqual(ai.main(), 0)
+        self.assertIn("arc-runner-sets-client", out.getvalue())
+        self.assertIn("deploy local-linux-self-hosted-deploy-runner", out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

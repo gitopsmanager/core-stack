@@ -228,7 +228,7 @@ def main():
     q = sub.add_parser("plan")
     q.add_argument("--cd-root", default="cd")
     q.add_argument("--cluster", required=True)
-    q.add_argument("--cloud", required=True, choices=("aws", "azure", "gcp"))
+    q.add_argument("--cloud", required=True, choices=("aws", "azure", "gcp", "local"))
     q.add_argument("--mode", required=True, choices=("add", "all"))
     q.add_argument("--org", required=True)
     q.add_argument("--zone-prefix", default="")
