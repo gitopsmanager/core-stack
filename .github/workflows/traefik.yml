@@ -221,6 +221,14 @@ jobs:
       core_stack_ref: ${{ inputs.core_stack_ref }}
       component: traefik
       namespace: kube-system
+      # 20 minutes, where every other component gets 10. Traefik is Healthy
+      # only when the cloud has built its load balancer and given the Service
+      # an address, and its pods run on nodes of the general pool, which on a
+      # new cluster may still be starting. A first install has been seen to
+      # take longer than 10 minutes and then pass on a re-run with nothing
+      # changed. When the wait does run out, the step lists what was still
+      # Progressing (the Service, or the DaemonSet).
+      sync_timeout_seconds: "1200"
       cloud: ${{ inputs.cloud }}
       environment: ${{ inputs.environment }}
       cluster: ${{ inputs.cluster }}

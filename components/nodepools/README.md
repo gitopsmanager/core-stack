@@ -101,10 +101,21 @@ The cluster autoscaler owns the node count. `Min` is only the starting size.
 | Field | Default | Meaning |
 |---|---|---|
 | `Sku` | `Name` | The value of the `sku` label |
+| `AutoScale` | `false` | `true` uses `Min` and `Max` only: GKE's own autoscaler owns the count between them, and no count is written. Otherwise the pool holds `Count` nodes |
+| `Count` | `Min`, or 1 | The fixed size when `AutoScale` is off. Change it to resize the pool |
 | `NodeZones` | The cluster's zones | `"europe-west1-b,europe-west1-c"` |
 
-`Min` and `Max` are per zone, and GKE's own autoscaler owns the count between
-them. `DiskSize` defaults to 100. Pools are labelled `sku=<sku>` and, as the
+`Count`, `Min` and `Max` are per zone. A pool is a fixed size unless
+`AutoScale` is on, as on AKS. **Before v0.1.0-alpha.19 every GKE pool was
+autoscaled:** a pool file written then, with `Min` and `Max` and no
+`AutoScale`, now gives a fixed pool of `Min` nodes. Add `AutoScale: true` to
+keep it autoscaled. `DiskSize` defaults to 100.
+
+An autoscaled pool may start with no nodes: no starting size is given, and
+GKE's autoscaler adds a node only when a pod is waiting for one (`Min` stops
+it scaling down; it does not bring a pool up). The install waits for a fixed
+pool to have its `Count` nodes Ready, and does not count an autoscaled pool's
+nodes. Pools are labelled `sku=<sku>` and, as the
 create made them, not tainted with it: Config Connector's own pods take no
 tolerations. A `System` pool is still tainted `CriticalAddonsOnly`. Every pool
 runs as the cluster's node service account.

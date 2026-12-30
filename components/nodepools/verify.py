@@ -146,6 +146,47 @@ def azure_pool(a, name, spec):
     return "ok", f"Succeeded, {live_v}"
 
 
+def gcp_ready_nodes(name):
+    """How many of the pool's nodes are in the cluster and Ready, or None when
+    the cluster could not be asked. GKE's own description of a pool has no
+    current count (initialNodeCount is only the size it was made with), and
+    its instance groups' sizes need a Compute Engine permission the runner
+    does not have. The nodes themselves are what the stack needs, and the
+    cluster is already being asked: GKE labels each with its pool."""
+    rc, out, _ = run(["kubectl", "get", "nodes", "-l", f"cloud.google.com/gke-nodepool={name}", "-o", "json"])
+    if rc != 0:
+        return None
+    ready = 0
+    for node in json.loads(out or "{}").get("items", []):
+        if any(c.get("type") == "Ready" and c.get("status") == "True"
+               for c in (node.get("status") or {}).get("conditions") or []):
+            ready += 1
+    return ready
+
+
+def gcp_node_diffs(name, spec, zones):
+    """A fixed pool's nodes against the file's nodeCount, which is per zone:
+    exactly that many Ready in each zone. Not as the file says is waited for,
+    and the run fails when the wait runs out: nothing of the stack runs
+    without nodes.
+
+    An autoscaled pool's nodes are not counted. The count is the autoscaler's:
+    no starting size is written, so a new pool may be empty until a pod needs
+    a node, and GKE's autoscaler does not bring a pool up to its minimum by
+    itself (the minimum only stops it scaling down). Its limits are checked,
+    by the caller."""
+    fixed = spec.get("nodeCount")
+    if fixed is None:
+        return []
+    zones = max(int(zones or 0), 1)
+    ready = gcp_ready_nodes(name)
+    if ready is None:
+        return ["its nodes could not be counted (kubectl get nodes failed)"]
+    if ready != int(fixed) * zones:
+        return [f"{ready} nodes Ready (file {int(fixed) * zones}: {fixed} in each of {zones} zone{'s' if zones != 1 else ''})"]
+    return []
+
+
 def gcp_pool(a, name, spec):
     rc, out, err = run(["gcloud", "container", "node-pools", "describe", name, "--cluster", a.cluster,
                         "--project", a.project, "--location", a.location, "--format", "json"])
@@ -163,9 +204,14 @@ def gcp_pool(a, name, spec):
     if spec.get("version") and below(np.get("version"), spec.get("version")):
         diffs.append(f"version {np.get('version')} (file {spec.get('version')})")
     auto, want = np.get("autoscaling") or {}, spec.get("autoscaling") or {}
-    for k in ("minNodeCount", "maxNodeCount"):
-        if int(auto.get(k) or 0) != int(want.get(k) or 0):
-            diffs.append(f"{k} {auto.get(k)} (file {want.get(k)})")
+    if want:
+        for k in ("minNodeCount", "maxNodeCount"):
+            if int(auto.get(k) or 0) != int(want.get(k) or 0):
+                diffs.append(f"{k} {auto.get(k)} (file {want.get(k)})")
+    elif auto.get("enabled"):
+        diffs.append("autoscaling is still on (the file gives a fixed nodeCount)")
+    # One instance group per zone the pool is in.
+    diffs += gcp_node_diffs(name, spec, len(np.get("instanceGroupUrls") or []))
     if diffs:
         return "waiting", "RUNNING, not yet as the file says: " + ", ".join(diffs)
     return "ok", f"RUNNING, {np.get('version')}"

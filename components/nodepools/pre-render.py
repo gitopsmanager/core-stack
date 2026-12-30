@@ -321,11 +321,19 @@ def resolve_gcp(pools, cluster, project, resource_labels):
             "machineType": p["VMSize"],
             "diskSizeGb": int(p.get("DiskSize") or 100),
             "spot": bool(p.get("Spot")),
-            # Per zone, as GKE counts them. Min is the starting size; GKE's own
-            # autoscaler owns the count afterwards.
+            # As on AKS: a fixed size unless AutoScale is on. All per zone, as
+            # GKE counts them.
+            #   fixed       the pool holds Count nodes (Min, or 1, when Count
+            #               is not given).
+            #   AutoScale   GKE's own autoscaler owns the count between Min
+            #               and Max, and no count of ours is written.
+            # No starting size (initialNodeCount) either way: it is a value of
+            # the moment the pool was made, which Config Connector would go on
+            # comparing after the autoscaler has moved the count.
+            "autoScale": bool(p.get("AutoScale")),
+            "count": int(p.get("Count") or mn or 1),
             "minNodeCount": mn,
             "maxNodeCount": mx,
-            "initialNodeCount": mn,
             "zones": zones,
             "labels": labels,
             "taints": taints,

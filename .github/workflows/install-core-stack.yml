@@ -288,11 +288,22 @@ jobs:
   # with a warning: this check cannot be switched off, so an identity that may
   # not look must not stop an install that would have worked
   # (tools/zone_cert_check.py).
+  #
+  # Then, for the example app: the authority that signed the certificate
+  # (ca.crt, in the same document) is handed to the app's deploy, which signs
+  # in to Argo CD over HTTPS. A self-signed certificate, or one from a private
+  # authority, is on no runner's trusted list, and the deploy refused it (curl
+  # exit code 60). The deploy uses ca.crt only when it signed what Argo CD
+  # serves, and the runner's trusted list otherwise, so a public certificate
+  # is not disturbed; checking is never switched off. Never fatal: when ca.crt
+  # cannot be read the deploy goes on as before (tools/zone_cert_ca.py).
   zone-cert-check:
     name: Zone certificate check
     needs: resolve
     runs-on: ${{ fromJSON(needs.resolve.outputs.config).runs_on }}
     timeout-minutes: 10
+    outputs:
+      ca: ${{ steps.ca.outputs.ca }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -325,6 +336,20 @@ jobs:
           GCP_SECRETS_PROJECT: ${{ fromJSON(needs.resolve.outputs.config).gcp_secrets_project }}
           GCP_PROJECT: ${{ fromJSON(needs.resolve.outputs.config).gcp_project }}
         run: python3 tools/zone_cert_check.py
+
+      - name: The certificate's authority (for the example app's deploy)
+        id: ca
+        if: ${{ fromJSON(needs.resolve.outputs.config).install_example_app }}
+        shell: bash
+        env:
+          CLOUD: ${{ fromJSON(needs.resolve.outputs.config).cloud }}
+          ZONE_PREFIX: ${{ fromJSON(needs.resolve.outputs.config).zone_prefix }}
+          SECRETS_REGION: ${{ fromJSON(needs.resolve.outputs.config).secrets_region }}
+          AWS_REGION_INPUT: ${{ fromJSON(needs.resolve.outputs.config).aws_region }}
+          KEY_VAULT_NAME: ${{ fromJSON(needs.resolve.outputs.config).key_vault_name }}
+          GCP_SECRETS_PROJECT: ${{ fromJSON(needs.resolve.outputs.config).gcp_secrets_project }}
+          GCP_PROJECT: ${{ fromJSON(needs.resolve.outputs.config).gcp_project }}
+        run: python3 tools/zone_cert_ca.py
 
   # Not after a failed check; a check that does not apply is skipped (the
   # cluster check on a cloud, the Headlamp check with install_headlamp off,
@@ -427,7 +452,7 @@ jobs:
   #
   # @main: the example has no release branches.
   example-app:
-    needs: [resolve, install]
+    needs: [resolve, zone-cert-check, install]
     if: ${{ !cancelled() && needs.install.result == 'success' && fromJSON(needs.resolve.outputs.config).install_example_app }}
     permissions:
       contents: read
@@ -450,6 +475,9 @@ jobs:
       CONTINUOUS_DEPLOYMENT_GH_APP_PRIVATE_KEY: ${{ secrets[fromJSON(needs.resolve.outputs.config).cd_app_key_secret] }}
       ARGOCD_USERNAME: ${{ fromJSON(needs.resolve.outputs.config).argocd_username }}
       ARGOCD_PASSWORD: ${{ secrets[fromJSON(needs.resolve.outputs.config).argocd_password_secret] }}
+      # The authority that signed the zone's certificate, when the zone-cert
+      # check could read it: public text, passed by the name the deploy takes.
+      ARGOCD_CA_CERT: ${{ needs.zone-cert-check.outputs.ca }}
 
   # The run's summary: the addresses the cluster now serves, then every job
   # with its result and a link to its log. Also after a failed install, for
