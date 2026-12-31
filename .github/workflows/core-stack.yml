@@ -157,7 +157,7 @@ on:
         required: false
         default: ""
       dns_zone_type:
-        description: Azure. private (default) or public.
+        description: Azure and Google Cloud. private (default) or public. The zone external-dns writes the internal load balancers' records to. On Google Cloud, keep private even when a public zone of the same name exists for Let's Encrypt; with public, VPC clients (the runner too) see the empty private zone, not the records.
         type: string
         required: false
         default: private
