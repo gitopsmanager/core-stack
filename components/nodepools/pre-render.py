@@ -339,7 +339,13 @@ def resolve_gcp(pools, cluster, project, resource_labels):
             "taints": taints,
             # No version: GKE's auto-upgrade owns it (the template writes none).
             "serviceAccount": gke_nodes_account(cluster, project),
-            "resourceLabels": resource_labels,
+            # GKE itself puts goog-gke-node-pool-provisioning-model on every
+            # pool (on-demand, or spot for a spot pool). Left out, Config
+            # Connector sees one label more in Google Cloud than in the spec
+            # and updates the pool on every reconcile, for ever. Written as
+            # GKE sets it, the two match and nothing is updated.
+            "resourceLabels": {**resource_labels,
+                               "goog-gke-node-pool-provisioning-model": "spot" if p.get("Spot") else "on-demand"},
         })
     return out
 
