@@ -6,7 +6,8 @@ GKE: one Config Connector ContainerNodePool per pool, as gkemanager-bootstrap's
 2-nodepools made them (the values come resolved from pre-render.py).
 
 The cluster is referenced, never managed: Config Connector acts on this node
-pool only. A pool of the same name already in the cluster is acquired
+pool only. It is referenced by its bare name; its project is the annotation
+and its location is spec.location (pre-render.py says why not by full path). A pool of the same name already in the cluster is acquired
 (Config Connector takes over what it finds under spec.resourceID).
 
 Size, per zone, as on AKS:
@@ -16,10 +17,9 @@ Size, per zone, as on AKS:
   AutoScale             minNodeCount and maxNodeCount only: GKE's own
                         autoscaler owns the count between them, and no count
                         of ours is written.
-Neither writes initialNodeCount. It is the size at the moment a pool is made,
-it cannot be changed afterwards, and Config Connector compares it on every
-reconcile: once the autoscaler has moved the count it no longer matches, and
-the pool cannot be updated again.
+Neither writes initialNodeCount. It is the size at the moment a pool is made
+and cannot be changed afterwards; nodeCount, or the autoscaler's two limits,
+say all there is to say.
 The project comes from the
 annotation, so the pool is in the cluster's project whatever the namespace
 says.

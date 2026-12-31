@@ -181,6 +181,14 @@ def main():
         gmiss = [k for k in ("gcp_project", "gcp_location") if not cfg.get(k)]
         if gmiss:
             fail(f"Google Cloud: missing {', '.join(gmiss)} (set them in {stack_path})")
+        # The stack's load balancer on Google Cloud is internal, so public
+        # could only put private addresses into a public zone; and when a
+        # private zone of the same name is attached to the network, everything
+        # inside it (the runner too) sees that zone, without the records.
+        if str(cfg.get("dns_zone_type") or "private") != "private":
+            fail(f"Google Cloud: dns_zone_type must be private; got {cfg.get('dns_zone_type')!r} ({stack_path}). "
+                 "external-dns writes the internal load balancer's addresses to the private zone. The public "
+                 "zone is for Let's Encrypt only: it proves the name there, and nothing else is written to it.")
     # The load balancer controller's webhook CA: only where the controller is installed.
     if cfg["cloud"] == "aws" and cfg.get("install_aws_load_balancer_controller", True) and not cfg.get("webhook_ca_bundle"):
         fail("AWS: webhook_ca_bundle is missing: the create records it (clusters/<cluster>.outputs.json), or set it in the stack file")

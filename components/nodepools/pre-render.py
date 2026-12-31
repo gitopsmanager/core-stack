@@ -459,7 +459,16 @@ def resolve(pools, cloud, cluster, sv):
         labels = gcp_labels(sv.get("global.gom.zonePrefix", ""), sv.get("global.gom.costTag.name", ""),
                             sv.get("global.gom.costTag.value", ""))
         resolved = {"cloud": "gcp", "cluster": cluster, "project": project, "location": location,
-                    "clusterRef": f"projects/{project}/locations/{location}/clusters/{cluster}",
+                    # The cluster's bare name, never its full path
+                    # (projects/P/locations/L/clusters/C). Config Connector
+                    # looks a pool up by an id it builds as
+                    # project/location/cluster/pool; with a path in the cluster
+                    # slot that id is split wrongly, the pool is "not found",
+                    # and the next reconcile tries to create it again:
+                    # UpdateFailed, "already exists", and no later change
+                    # reaches Google. The project and the location come from
+                    # the pool's own annotation and spec.location.
+                    "clusterRef": cluster,
                     "pools": resolve_gcp(pools, cluster, project, labels)}
         # For the record only: no pool is rendered at it. GKE gives a new pool
         # the control plane's version and upgrades it from there.

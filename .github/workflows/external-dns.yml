@@ -135,7 +135,7 @@ on:
         required: false
         default: ""
       dns_zone_type:
-        description: Azure. private (default) | public (legacy zones, per V67).
+        description: "Azure: private (default) | public (legacy zones, per V67). Google Cloud: private only. The zone external-dns writes the load balancer's records to. On Google Cloud the load balancer is internal, so its records belong in the private zone; a public zone of the same name is there for Let's Encrypt only, and with public the clients inside the network (the runner too) would see the private zone, without the records."
         type: string
         required: false
         default: private
@@ -150,7 +150,7 @@ on:
         required: false
         default: ""
       dns_zone_project:
-        description: Google Cloud. The Cloud DNS zone's project; empty means gcp_project. Its visibility is dns_zone_type (private or public).
+        description: Google Cloud. The Cloud DNS zone's project; empty means gcp_project. Its visibility is dns_zone_type, private on Google Cloud.
         type: string
         required: false
         default: ""

@@ -111,6 +111,13 @@ autoscaled:** a pool file written then, with `Min` and `Max` and no
 `AutoScale`, now gives a fixed pool of `Min` nodes. Add `AutoScale: true` to
 keep it autoscaled. `DiskSize` defaults to 100.
 
+The pool names its cluster by the cluster's bare name, with the project and the
+location in the pool's own fields. Up to v0.1.0-alpha.19 it was the cluster's
+full path, and Config Connector then lost sight of the pool after making it:
+`UpdateFailed`, `already exists`, and no later change reached Google Cloud. A
+pool object made by an earlier release keeps the old reference (it cannot be
+edited on a live object): see the v0.1.0-alpha.20 release notes.
+
 An autoscaled pool may start with no nodes: no starting size is given, and
 GKE's autoscaler adds a node only when a pod is waiting for one (`Min` stops
 it scaling down; it does not bring a pool up). The install waits for a fixed
