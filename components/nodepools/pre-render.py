@@ -72,15 +72,52 @@ def fail(msg):
 
 # ── Shared ────────────────────────────────────────────────────────────────────
 
-def parse_kv(text):
-    """ "team:red, env:prod" -> [("team", "red"), ("env", "prod")]; "gpu" -> [("gpu", "")]. """
+def parse_kv(text, where="", field=""):
+    """ "team:red, env:prod" -> [("team", "red"), ("env", "prod")]; "gpu" -> [("gpu", "")].
+
+    key:value, never key=value: "tier=day2" used to become the key "tier=day2"
+    with no value, which the cloud then refused (GKE: HTTP 400, Invalid field
+    'cluster.node_config.labels.key'). """
     out = []
-    for part in (p.strip() for p in (text or "").split(",") if p.strip()):
+    for part in (p.strip() for p in (str(text or "")).split(",") if p.strip()):
         k, _, v = part.partition(":")
         k, v = k.strip(), v.strip()
+        if "=" in k:
+            guess = k.replace("=", ":", 1)
+            fail(f"{where}: {field} {part!r} is written with '='; use ':' between the key and the value, "
+                 f"as in '{guess}'")
         if k:
             out.append((k, v))
     return out
+
+
+# The keys a pool entry may have, per cloud (README.md). Anything else is a
+# mistake, often a misspelt or borrowed name (Labels for ExtraLabels), and
+# used to be ignored without a word.
+POOL_KEYS = {
+    "common": {"Name", "VMSize", "Min", "Max", "Spot", "System", "ExtraLabels", "ExtraTaints",
+               "DiskSize", "NodegroupName", "Version"},
+    "aws": {"Sku", "Subnets", "AmiType"},
+    "azure": {"AutoScale", "Count", "NodeZones", "DiskType", "MaxIPs", "SpotPrice", "SubnetId", "noGpu"},
+    "gcp": {"Sku", "AutoScale", "Count", "NodeZones"},
+}
+
+
+def check_keys(pools, cloud):
+    allowed = POOL_KEYS["common"] | POOL_KEYS.get(cloud, set())
+    for i, p in enumerate(pools):
+        if not isinstance(p, dict):
+            fail(f"pools[{i}]: a pool is a mapping of fields (Name, VMSize, ...), got {p!r}")
+        where = f"pools[{i}] ({p.get('Name')})"
+        for k in p:
+            if k in allowed:
+                continue
+            hint = ""
+            if k in ("Labels", "Taints", "Label", "Taint"):
+                hint = f"; did you mean Extra{k.rstrip('s')}s"
+            elif k in set().union(*POOL_KEYS.values()):
+                hint = f"; {k} is not a field on {cloud}"
+            fail(f"{where}: unknown field {k!r}{hint}. Fields on {cloud}: {', '.join(sorted(allowed - {'Version'}))}")
 
 
 def k8s_name(name):
@@ -110,16 +147,16 @@ def ami_type(instance_type):
     return "AL2023_x86_64_STANDARD"
 
 
-def eks_labels_and_taints(sku, extra_labels, extra_taints, system):
+def eks_labels_and_taints(sku, extra_labels, extra_taints, system, where=""):
     """_build_eks_labels_and_taints, with the system taint first as create_task added it."""
     labels = {"sku": sku}
-    for k, v in parse_kv(extra_labels):
+    for k, v in parse_kv(extra_labels, where, "ExtraLabels"):
         if k not in labels:
             labels[k] = v
     taints = [{"key": "sku", "value": sku, "effect": "NO_SCHEDULE"}]
     if system:
         taints.insert(0, {"key": "CriticalAddonsOnly", "value": "true", "effect": "NO_SCHEDULE"})
-    for k, v in parse_kv(extra_taints):
+    for k, v in parse_kv(extra_taints, where, "ExtraTaints"):
         taints.append({"key": k, "value": v, "effect": "NO_SCHEDULE"})
     return labels, taints
 
@@ -154,7 +191,7 @@ def resolve_aws(pools, cluster_info, az_of, account_id, tags):
         if name in seen or k8s_name(name) in seen:
             fail(f"{where}: two pools resolve to the node group name {name}")
         seen.update({name, k8s_name(name)})
-        labels, taints = eks_labels_and_taints(sku, p.get("ExtraLabels"), p.get("ExtraTaints"), p.get("System"))
+        labels, taints = eks_labels_and_taints(sku, p.get("ExtraLabels"), p.get("ExtraTaints"), p.get("System"), where)
         out.append({
             "name": name,
             "k8sName": k8s_name(name),
@@ -193,11 +230,11 @@ def aws_tags(env, cost_name, cost_value):
 
 # ── Azure ─────────────────────────────────────────────────────────────────────
 
-def aks_labels_and_taints(sku, extra_labels, extra_taints, system):
+def aks_labels_and_taints(sku, extra_labels, extra_taints, system, where=""):
     """_build_aks_labels_and_taints. A system pool's only taint is CriticalAddonsOnly:
     AKS refuses custom NoSchedule taints there."""
     labels = {"sku": sku}
-    for k, v in parse_kv(extra_labels):
+    for k, v in parse_kv(extra_labels, where, "ExtraLabels"):
         if k != "sku" and v != "":
             labels[k] = v
     if system:
@@ -228,7 +265,7 @@ def resolve_azure(pools, tags):
             fail(f"{where}: two pools resolve to the pool name {name}")
         seen.add(name)
         sku = p["Name"].replace(" ", "")
-        labels, taints = aks_labels_and_taints(sku, p.get("ExtraLabels"), p.get("ExtraTaints"), p.get("System"))
+        labels, taints = aks_labels_and_taints(sku, p.get("ExtraLabels"), p.get("ExtraTaints"), p.get("System"), where)
         zones = [z.strip() for z in re.split(r"[,\s]+", str(p.get("NodeZones") or "")) if z.strip()]
         disk_type = p.get("DiskType") or "Managed"
         entry = {
@@ -270,18 +307,18 @@ def azure_tags(env):
 
 # ── GCP ───────────────────────────────────────────────────────────────────────
 
-def gke_labels_and_taints(sku, extra_labels, extra_taints, system):
+def gke_labels_and_taints(sku, extra_labels, extra_taints, system, where=""):
     """gkemanager-bootstrap's 2-nodepools: sku=<pool> and no sku taint, so the
     core stack and Config Connector (whose pods take no tolerations) can run on
     any pool. A system pool is tainted CriticalAddonsOnly, as on EKS and AKS."""
     labels = {"sku": sku}
-    for k, v in parse_kv(extra_labels):
+    for k, v in parse_kv(extra_labels, where, "ExtraLabels"):
         if k not in labels:
             labels[k] = v
     taints = []
     if system:
         taints.append({"key": "CriticalAddonsOnly", "value": "true", "effect": "NO_SCHEDULE"})
-    for k, v in parse_kv(extra_taints):
+    for k, v in parse_kv(extra_taints, where, "ExtraTaints"):
         taints.append({"key": k, "value": v, "effect": "NO_SCHEDULE"})
     return labels, taints
 
@@ -311,7 +348,7 @@ def resolve_gcp(pools, cluster, project, resource_labels):
             fail(f"{where}: two pools resolve to the pool name {name}")
         seen.add(name)
         sku = p.get("Sku") or p["Name"].replace(" ", "")
-        labels, taints = gke_labels_and_taints(sku, p.get("ExtraLabels"), p.get("ExtraTaints"), p.get("System"))
+        labels, taints = gke_labels_and_taints(sku, p.get("ExtraLabels"), p.get("ExtraTaints"), p.get("System"), where)
         zones = [z.strip() for z in re.split(r"[,\s]+", str(p.get("NodeZones") or "")) if z.strip()]
         out.append({
             "name": name,
@@ -498,6 +535,7 @@ def main():
     sv = set_values()
     path = os.path.join(vdir, f"values.{cluster}.yaml")
     doc, pools = load(path, cluster)
+    check_keys(pools, cloud)
     resolved = resolve(pools, cloud, cluster, sv)
     if cloud != "gcp":
         set_versions(resolved["pools"], live_versions(cloud, cluster, sv) if pools else {}, resolved["clusterVersion"])
