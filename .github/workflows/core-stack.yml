@@ -132,7 +132,7 @@ on:
         required: false
         default: ""
       secrets_role_arn:
-        description: AWS. EKSManagerAgentRole in the shared services account, External Secrets' hop (the external-secrets component's own input).
+        description: AWS. EKSManagerAgentRole in the shared services account, External Secrets' hop (the external-secrets component's own input). Empty when the secrets are in the cluster's own account (no hop).
         type: string
         required: false
         default: ""
@@ -166,16 +166,6 @@ on:
         type: string
         required: false
         default: ""
-      aws_identity:
-        description: 'AWS. How the pod gets its AWS credentials: podIdentity (an EKS Pod Identity association made by Terraform at cluster create; here on external-secrets/external-secrets against EKSManager-<cluster>-eso) | irsa (with the component''s role ARN, here eso_role_arn).'
-        type: string
-        required: false
-        default: podIdentity
-      eso_role_arn:
-        description: AWS. The operator's role in the cluster's account. Required with aws_identity=irsa only.
-        type: string
-        required: false
-        default: ""
       eso_client_id:
         description: Azure. Client ID of the operator's workload identity. Empty with platform_identities on -- read from Azure.
         type: string
@@ -205,11 +195,6 @@ on:
         type: string
         required: false
         default: ""
-      lbc_role_arn:
-        description: The controller's role. Required with aws_identity=irsa.
-        type: string
-        required: false
-        default: ""
       webhook_ca_bundle:
         description: Required. The webhook CA certificate, PEM, as Terraform recorded it in the bootstrap repo (clusters/<cluster>.outputs.json, aws_lbc_webhook_ca_pem). Base64-encoded by the render into every webhook's caBundle.
         type: string
@@ -222,11 +207,6 @@ on:
         default: ""
       cost_tag_value:
         description: The cost tag's value (resource_tag_value).
-        type: string
-        required: false
-        default: ""
-      external_dns_role_arn:
-        description: AWS. roles.external_dns from hosted-zones.json. Required with aws_identity=irsa.
         type: string
         required: false
         default: ""
@@ -262,11 +242,6 @@ on:
         default: ""
       load_balancer_ip:
         description: Azure, the internal load balancer's address (the subnet's .100). Google Cloud, optional, a reserved internal address.
-        type: string
-        required: false
-        default: ""
-      cluster_autoscaler_role_arn:
-        description: The autoscaler's role. Required with aws_identity=irsa.
         type: string
         required: false
         default: ""
@@ -660,8 +635,6 @@ jobs:
       requested_by: ${{ inputs.requested_by }}
       request_id: ${{ inputs.request_id }}
       secrets_region: ${{ inputs.secrets_region }}
-      aws_identity: ${{ inputs.aws_identity }}
-      eso_role_arn: ${{ inputs.eso_role_arn }}
       secrets_role_arn: ${{ inputs.secrets_role_arn }}
       key_vault_name: ${{ inputs.key_vault_name }}
       eso_client_id: ${{ inputs.eso_client_id }}
@@ -738,8 +711,6 @@ jobs:
       requested_by: ${{ inputs.requested_by }}
       request_id: ${{ inputs.request_id }}
       vpc_id: ${{ inputs.vpc_id }}
-      aws_identity: ${{ inputs.aws_identity }}
-      lbc_role_arn: ${{ inputs.lbc_role_arn }}
       webhook_ca_bundle: ${{ inputs.webhook_ca_bundle }}
       cost_tag_name: ${{ inputs.cost_tag_name }}
       cost_tag_value: ${{ inputs.cost_tag_value }}
@@ -777,8 +748,6 @@ jobs:
       requested_by: ${{ inputs.requested_by }}
       request_id: ${{ inputs.request_id }}
       dns_zone: ${{ inputs.dns_zone }}
-      aws_identity: ${{ inputs.aws_identity }}
-      external_dns_role_arn: ${{ inputs.external_dns_role_arn }}
       dns_zone_tenant_id: ${{ inputs.dns_zone_tenant_id }}
       dns_zone_subscription_id: ${{ inputs.dns_zone_subscription_id }}
       dns_zone_resource_group: ${{ inputs.dns_zone_resource_group }}
@@ -894,8 +863,6 @@ jobs:
       cd_app_client_id: ${{ inputs.cd_app_client_id }}
       requested_by: ${{ inputs.requested_by }}
       request_id: ${{ inputs.request_id }}
-      aws_identity: ${{ inputs.aws_identity }}
-      cluster_autoscaler_role_arn: ${{ inputs.cluster_autoscaler_role_arn }}
       rollback_on_failure: ${{ inputs.rollback_on_failure }}
     secrets:
       cd_app_private_key: ${{ secrets.cd_app_private_key }}

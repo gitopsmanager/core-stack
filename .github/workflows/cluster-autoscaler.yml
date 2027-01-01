@@ -14,8 +14,7 @@
 # above (written when the node group is created), and the autoscaler's AWS
 # identity: an EKS Pod Identity association on kube-system/cluster-autoscaler
 # against EKSManager-<cluster>-cluster-autoscaler (made when the cluster is
-# created; this workflow does not make it), or aws_identity=irsa with
-# cluster_autoscaler_role_arn.
+# created; this workflow does not make it).
 name: cluster-autoscaler
 
 on:
@@ -54,16 +53,6 @@ on:
         required: false
         default: ambient
       aws_role_arn:
-        type: string
-        required: false
-        default: ""
-      aws_identity:
-        description: podIdentity (the association made at cluster creation) | irsa.
-        type: string
-        required: false
-        default: podIdentity
-      cluster_autoscaler_role_arn:
-        description: The autoscaler's role. Required with aws_identity=irsa.
         type: string
         required: false
         default: ""
@@ -175,8 +164,6 @@ jobs:
         global.gom.cloud=${{ inputs.cloud }}
         global.gom.cluster=${{ inputs.cluster }}
         global.gom.aws.region=${{ inputs.aws_region }}
-        global.gom.aws.identity=${{ inputs.aws_identity }}
-        ${{ inputs.cluster_autoscaler_role_arn != '' && format('global.gom.aws.clusterAutoscalerRoleArn={0}', inputs.cluster_autoscaler_role_arn) || '' }}
       aws_region: ${{ inputs.aws_region }}
       aws_auth: ${{ inputs.aws_auth }}
       aws_role_arn: ${{ inputs.aws_role_arn }}

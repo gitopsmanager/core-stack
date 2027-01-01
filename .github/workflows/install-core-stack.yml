@@ -391,19 +391,15 @@ jobs:
       dns_zone_resource_group: ${{ fromJSON(needs.resolve.outputs.config).dns_zone_resource_group }}
       dns_zone_type: ${{ fromJSON(needs.resolve.outputs.config).dns_zone_type }}
       secrets_region: ${{ fromJSON(needs.resolve.outputs.config).secrets_region }}
-      aws_identity: ${{ fromJSON(needs.resolve.outputs.config).aws_identity }}
-      eso_role_arn: ${{ fromJSON(needs.resolve.outputs.config).eso_role_arn }}
       eso_client_id: ${{ fromJSON(needs.resolve.outputs.config).eso_client_id }}
       gcp_secrets_project: ${{ fromJSON(needs.resolve.outputs.config).gcp_secrets_project }}
       gcp_eso_service_account: ${{ fromJSON(needs.resolve.outputs.config).gcp_eso_service_account }}
       platform_identities: ${{ fromJSON(needs.resolve.outputs.config).platform_identities }}
       zone_prefix: ${{ fromJSON(needs.resolve.outputs.config).zone_prefix }}
       vpc_id: ${{ fromJSON(needs.resolve.outputs.config).vpc_id }}
-      lbc_role_arn: ${{ fromJSON(needs.resolve.outputs.config).lbc_role_arn }}
       webhook_ca_bundle: ${{ fromJSON(needs.resolve.outputs.config).webhook_ca_bundle }}
       cost_tag_name: ${{ fromJSON(needs.resolve.outputs.config).cost_tag_name }}
       cost_tag_value: ${{ fromJSON(needs.resolve.outputs.config).cost_tag_value }}
-      external_dns_role_arn: ${{ fromJSON(needs.resolve.outputs.config).external_dns_role_arn }}
       dns_zone_tenant_id: ${{ fromJSON(needs.resolve.outputs.config).dns_zone_tenant_id }}
       external_dns_client_id: ${{ fromJSON(needs.resolve.outputs.config).external_dns_client_id }}
       dns_zone_project: ${{ fromJSON(needs.resolve.outputs.config).dns_zone_project }}
@@ -411,7 +407,6 @@ jobs:
       nlb_subnets: ${{ fromJSON(needs.resolve.outputs.config).nlb_subnets }}
       nlb_security_group: ${{ fromJSON(needs.resolve.outputs.config).nlb_security_group }}
       load_balancer_ip: ${{ fromJSON(needs.resolve.outputs.config).load_balancer_ip }}
-      cluster_autoscaler_role_arn: ${{ fromJSON(needs.resolve.outputs.config).cluster_autoscaler_role_arn }}
       eks_addon_removed: ${{ fromJSON(needs.resolve.outputs.config).eks_addon_removed }}
       allow_azure: ${{ fromJSON(needs.resolve.outputs.config).allow_azure }}
       oidc_client_id: ${{ fromJSON(needs.resolve.outputs.config).oidc_client_id }}

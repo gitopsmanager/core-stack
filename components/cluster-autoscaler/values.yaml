@@ -28,17 +28,10 @@ global:
       # Given explicitly so the autoscaler never reads instance metadata,
       # which pods cannot reach once the node group's IMDS hop limit is 1.
       region: ""
-      # How the pod gets its AWS credentials.
-      #   podIdentity: an EKS Pod Identity association on
-      #     kube-system/cluster-autoscaler, made when the cluster is created,
-      #     against EKSManager-<cluster>-cluster-autoscaler. Nothing goes on
-      #     the service account, and this chart does not create the
-      #     association.
-      #   irsa: the role ARN below goes on the service account. The role's
-      #     trust policy must then allow the cluster's OIDC provider.
-      identity: podIdentity
-      # Required with irsa; with podIdentity it is not used here.
-      clusterAutoscalerRoleArn: ""
+      # The pod gets its AWS credentials from an EKS Pod Identity association
+      # on kube-system/cluster-autoscaler, made when the cluster is created,
+      # against EKSManager-<cluster>-cluster-autoscaler. Nothing goes on the
+      # service account, and this chart does not create the association.
 
 cluster-autoscaler:
   # Requests: docs/components.md.

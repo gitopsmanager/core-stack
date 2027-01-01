@@ -161,16 +161,6 @@
       "default": "",
       "required": false
     },
-    "aws_identity": {
-      "type": "string",
-      "default": "podIdentity",
-      "required": false
-    },
-    "eso_role_arn": {
-      "type": "string",
-      "default": "",
-      "required": false
-    },
     "eso_client_id": {
       "type": "string",
       "default": "",
@@ -201,11 +191,6 @@
       "default": "",
       "required": false
     },
-    "lbc_role_arn": {
-      "type": "string",
-      "default": "",
-      "required": false
-    },
     "webhook_ca_bundle": {
       "type": "string",
       "default": "",
@@ -217,11 +202,6 @@
       "required": false
     },
     "cost_tag_value": {
-      "type": "string",
-      "default": "",
-      "required": false
-    },
-    "external_dns_role_arn": {
       "type": "string",
       "default": "",
       "required": false
@@ -257,11 +237,6 @@
       "required": false
     },
     "load_balancer_ip": {
-      "type": "string",
-      "default": "",
-      "required": false
-    },
-    "cluster_autoscaler_role_arn": {
       "type": "string",
       "default": "",
       "required": false

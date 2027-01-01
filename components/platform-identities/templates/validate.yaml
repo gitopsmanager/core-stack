@@ -17,8 +17,14 @@ this chart has no policy or role for.
 {{- if not (regexMatch "^[0-9]{12}$" (toString $r.accountId)) -}}
 {{- fail "resolved.accountId is missing: pre-render.py did not run" -}}
 {{- end -}}
+{{- /* External Secrets' hop: the shared services account's EKSManagerAgentRole,
+       the one role EKSManagerPlatformBoundary lets it assume. Or empty: no
+       hop, the secrets are in the cluster's own account and External Secrets'
+       role reads them itself (aws.yaml). */ -}}
+{{- if $r.secretsRoleArn -}}
 {{- if not (regexMatch "^arn:aws:iam::[0-9]{12}:role/EKSManagerAgentRole$" (toString $r.secretsRoleArn)) -}}
-{{- fail "resolved.secretsRoleArn must be the shared services account's EKSManagerAgentRole (External Secrets' hop)" -}}
+{{- fail "resolved.secretsRoleArn must be the shared services account's EKSManagerAgentRole (External Secrets' hop), or empty when the secrets are in the cluster's own account" -}}
+{{- end -}}
 {{- end -}}
 {{- range $k, $_ := .Values.components.aws -}}
 {{- if not (has $k (list "autoscaler" "lbc" "eso")) -}}

@@ -129,8 +129,7 @@ this chain:
 1. The operator's service account, `external-secrets/external-secrets`,
    gets credentials for `EKSManager-<cluster>-eso` in the cluster's account,
    through an EKS Pod Identity association that Terraform creates with the
-   cluster. Nothing goes on the service account. (IRSA is available with
-   `aws_identity: irsa` and `eso_role_arn`.)
+   cluster. Nothing goes on the service account.
 2. The `ClusterSecretStore` `cloud-secret-store` assumes
    `secrets_role_arn` from those credentials, in the shared services region
    (`secrets_region`). **For now that is

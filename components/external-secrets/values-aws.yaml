@@ -5,17 +5,18 @@
 # Two hops, because the cluster is in a workload account and the secrets are
 # not:
 #   1. The pod's own credentials, in the cluster's account, from
-#      EKSManager-<cluster>-eso:
-#        podIdentity (default): the EKS Pod Identity association on
-#          external-secrets/external-secrets, made by Terraform at cluster
-#          create. The service account carries no annotation.
-#        irsa: eks.amazonaws.com/role-arn = global.gom.aws.esoRoleArn on the
-#          service account (templates/serviceaccount.yaml).
+#      EKSManager-<cluster>-eso, through the EKS Pod Identity association on
+#      external-secrets/external-secrets, made by Terraform at cluster
+#      create. The service account carries no annotation.
 #      That role needs only sts:AssumeRole (and sts:TagSession) on the role
 #      in 2.
 #   2. The store's `role` (global.gom.aws.secretsRoleArn), assumed from 1. in
 #      the shared services account, reading /EKSManager/* and
 #      /EKSManagerZones/* in global.gom.aws.region. Its trust must allow 1.
+#
+# One account (secrets and cluster together): leave
+# global.gom.aws.secretsRoleArn empty. There is then no 2.: the role in 1.
+# reads /EKSManager/* and /EKSManagerZones/* itself.
 #
 # TEMPORARY: 2. is EKSManagerAgentRole, which the secrets SCP already exempts.
 # It must move to the dedicated reader, EKSManager-eso-reader, once that role

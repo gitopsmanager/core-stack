@@ -11,14 +11,6 @@ identity starts cleanly and then writes nothing, or writes to the wrong zone.
 {{- end -}}
 {{- $_ := required "global.gom.cluster is required: it is the TXT owner id" $g.cluster -}}
 {{- $_ := required "global.gom.dnsZone is required: external-dns is scoped to the cluster's zone" $g.dnsZone -}}
-{{- if eq $g.cloud "aws" -}}
-{{- if not (has $g.aws.identity (list "podIdentity" "irsa")) -}}
-{{- fail (printf "global.gom.aws.identity must be podIdentity or irsa, got %q" $g.aws.identity) -}}
-{{- end -}}
-{{- if eq $g.aws.identity "irsa" -}}
-{{- $_ := required "global.gom.aws.externalDnsRoleArn is required with identity irsa: roles.external_dns from hosted-zones.json" $g.aws.externalDnsRoleArn -}}
-{{- end -}}
-{{- end -}}
 {{- if eq $g.cloud "azure" -}}
 {{- $_ := required "global.gom.azure.tenantId is required on Azure" $g.azure.tenantId -}}
 {{- $_ := required "global.gom.azure.subscriptionId is required on Azure: the DNS zone's subscription" $g.azure.subscriptionId -}}

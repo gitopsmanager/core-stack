@@ -13,7 +13,7 @@
 # identity for kube-system/external-dns:
 #   AWS:   an EKS Pod Identity association against roles.external_dns from
 #          hosted-zones.json (made when the cluster is created; this workflow
-#          does not make it), or aws_identity=irsa with that role's ARN.
+#          does not make it).
 #   Azure: a user-assigned identity with a federated credential for
 #          kube-system/external-dns and DNS rights on the zone's resource group.
 #
@@ -60,16 +60,6 @@ on:
         required: false
         default: ambient
       aws_role_arn:
-        type: string
-        required: false
-        default: ""
-      aws_identity:
-        description: AWS. podIdentity (the association made at cluster creation) | irsa.
-        type: string
-        required: false
-        default: podIdentity
-      external_dns_role_arn:
-        description: AWS. roles.external_dns from hosted-zones.json. Required with aws_identity=irsa.
         type: string
         required: false
         default: ""
@@ -225,8 +215,6 @@ jobs:
         global.gom.cloud=${{ inputs.cloud }}
         global.gom.cluster=${{ inputs.cluster }}
         global.gom.dnsZone=${{ inputs.dns_zone }}
-        ${{ inputs.cloud == 'aws' && format('global.gom.aws.identity={0}', inputs.aws_identity) || '' }}
-        ${{ inputs.cloud == 'aws' && inputs.external_dns_role_arn != '' && format('global.gom.aws.externalDnsRoleArn={0}', inputs.external_dns_role_arn) || '' }}
         ${{ inputs.cloud == 'azure' && format('global.gom.azure.tenantId={0}', inputs.dns_zone_tenant_id != '' && inputs.dns_zone_tenant_id || inputs.azure_tenant_id) || '' }}
         ${{ inputs.cloud == 'azure' && format('global.gom.azure.subscriptionId={0}', inputs.dns_zone_subscription_id != '' && inputs.dns_zone_subscription_id || inputs.azure_subscription_id) || '' }}
         ${{ inputs.cloud == 'azure' && format('global.gom.azure.dnsZoneResourceGroup={0}', inputs.dns_zone_resource_group) || '' }}

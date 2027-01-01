@@ -27,18 +27,11 @@ global:
     cloud: ""        # aws | azure | gcp | local
     cluster: ""      # cluster name, as in the env map. Also the TXT owner id.
     dnsZone: ""      # the zone's subdomain, e.g. use-dev.example.com
-    aws:
-      # How the pod gets its AWS credentials.
-      #   podIdentity: an EKS Pod Identity association on kube-system/external-dns,
-      #     made when the cluster is created, against the role the client names
-      #     in hosted-zones.json (roles.external_dns). Nothing goes on the
-      #     service account, and this chart does not create the association.
-      #   irsa: the role ARN below goes on the service account. The role's
-      #     trust policy must then allow the cluster's OIDC provider.
-      identity: podIdentity
-      # roles.external_dns from hosted-zones.json. Required with irsa; with
-      # podIdentity it is not used here, only recorded.
-      externalDnsRoleArn: ""
+    # AWS needs no value here: the pod gets its AWS credentials from an EKS Pod
+    # Identity association on kube-system/external-dns, made when the cluster
+    # is created, against the role the client names in hosted-zones.json
+    # (roles.external_dns). Nothing goes on the service account, and this
+    # chart does not create the association.
     azure:
       # Written into azure.json. The same values the agent used: the
       # account's tenant and subscription, and the zone's resource group.

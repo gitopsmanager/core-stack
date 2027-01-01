@@ -192,6 +192,19 @@ def main():
     # The load balancer controller's webhook CA: only where the controller is installed.
     if cfg["cloud"] == "aws" and cfg.get("install_aws_load_balancer_controller", True) and not cfg.get("webhook_ca_bundle"):
         fail("AWS: webhook_ca_bundle is missing: the create records it (clusters/<cluster>.outputs.json), or set it in the stack file")
+    # External Secrets reads the secrets either as the role the store assumes
+    # (secrets_role_arn, in the shared services account) or, with none, as its
+    # own role. Its own role can read them only when the stack made it
+    # (platform_identities: components/platform-identities gives it the read
+    # when there is no role to assume). The role Terraform makes at the create
+    # may only assume secrets_role_arn: with none it reads nothing, and every
+    # ExternalSecret on the cluster fails, one by one, long after this.
+    if cfg["cloud"] == "aws" and not cfg.get("secrets_role_arn") and not cfg.get("platform_identities"):
+        fail(f"AWS: secrets_role_arn is missing ({stack_path}): the role in the shared services account that "
+             "External Secrets assumes to read the secrets. Leave it out only when the secrets are in the "
+             "cluster's own account and platform_identities is true: External Secrets' role is then made by the "
+             "stack, which lets it read them itself. This cluster's role was made at the create and may only "
+             "assume secrets_role_arn.")
     # A repository secret's name, used as secrets[<name>] by install-core-stack.yml.
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", cfg.get("cd_app_key_secret", "")):
         fail(f"cd_app_key_secret must be a repository secret's name; got {cfg.get('cd_app_key_secret')!r}")

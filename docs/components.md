@@ -90,10 +90,8 @@ them; the rules below are what reviewers check.
   `<cluster>-<namespace>-<app>.<dnsZone>`, on Traefik's `websecure`, with the
   `dns-zone-certs` secret. Check each kmtemplate overlay for the exact host.
 - **Cloud identity:**
-  - **AWS:** Pod Identity by default (`global.gom.aws.identity`), with the
-    association made at cluster create and nothing on the service account;
-    or IRSA, with a role ARN passed in `global.gom.aws.*` and set on the
-    service account (annotation `eks.amazonaws.com/role-arn`).
+  - **AWS:** EKS Pod Identity, with the association made at cluster create
+    and nothing on the service account.
   - **Azure:** workload identity, through a client ID passed in
     `global.gom.azure.*`, with the
     `azure.workload.identity/client-id` annotation and the `use: "true"`

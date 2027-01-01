@@ -33,16 +33,10 @@ global:
       # with "failed to get VPC ID ... context deadline exceeded".
       region: ""
       vpcId: ""
-      # How the pod gets its AWS credentials.
-      #   podIdentity: an EKS Pod Identity association on
-      #     kube-system/aws-load-balancer-controller, made when the cluster is
-      #     created, against EKSManager-<cluster>-aws-lbc. Nothing goes on the
-      #     service account, and this chart does not create the association.
-      #   irsa: the role ARN below goes on the service account. The role's
-      #     trust policy must then allow the cluster's OIDC provider.
-      identity: podIdentity
-      # Required with irsa; with podIdentity it is not used here.
-      lbcRoleArn: ""
+      # The pod gets its AWS credentials from an EKS Pod Identity association
+      # on kube-system/aws-load-balancer-controller, made when the cluster is
+      # created, against EKSManager-<cluster>-aws-lbc. Nothing goes on the
+      # service account, and this chart does not create the association.
       # Required. Base64 of the webhook CA's PEM: every webhook's caBundle.
       # Terraform makes the CA with the cluster and records the PEM in the
       # bootstrap repo (clusters/<cluster>.outputs.json,

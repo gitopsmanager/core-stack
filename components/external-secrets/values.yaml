@@ -26,20 +26,18 @@ global:
       # (SSM /EKSManager/config/shared-services-region), NOT the cluster's.
       # Everything is under /EKSManager/ and /EKSManagerZones/ there.
       region: ""
-      # How the operator's pod gets its first AWS credentials, in the
-      # CLUSTER's account. See values-aws.yaml.
-      #   podIdentity (default): an EKS Pod Identity association on
-      #     external-secrets/external-secrets against EKSManager-<cluster>-eso,
-      #     made by Terraform at cluster create. Nothing goes on the service
-      #     account, and this chart does not make the association.
-      #   irsa: esoRoleArn goes on the service account
-      #     (eks.amazonaws.com/role-arn); its trust must allow the cluster's
-      #     OIDC provider for system:serviceaccount:external-secrets:external-secrets.
-      identity: podIdentity
-      # Required with irsa only.
-      esoRoleArn: ""
-      # Required. The role in the shared services account that the store
-      # assumes from the pod's credentials, and that reads the secrets.
+      # The operator's pod gets its first AWS credentials, in the CLUSTER's
+      # account, from an EKS Pod Identity association on
+      # external-secrets/external-secrets against EKSManager-<cluster>-eso,
+      # made by Terraform at cluster create. Nothing goes on the service
+      # account, and this chart does not make the association. See
+      # values-aws.yaml.
+      # The role in the shared services account that the store assumes from
+      # the pod's credentials, and that reads the secrets. Required when the
+      # secrets are in another account than the cluster. Empty when they are
+      # in the cluster's own account: the store then assumes nothing, and the
+      # operator's own role must be able to read them (platform-identities
+      # gives it that when this is empty).
       #
       # TEMPORARY: this is EKSManagerAgentRole
       # (arn:aws:iam::<shared services account>:role/EKSManagerAgentRole),
@@ -77,9 +75,9 @@ localStore:
   namespace: gom-local-secrets
 
 # The operator's service account is created here, not by the upstream chart:
-# the chart does not template its annotations, and the role ARN or client ID
-# comes from global.gom. Keep the name: the Pod Identity association, the IRSA
-# trust and the Azure federated credential are all written for it.
+# the chart does not template its annotations, and the client ID comes from
+# global.gom. Keep the name: the Pod Identity association and the Azure
+# federated credential are both written for it.
 serviceAccount:
   name: external-secrets
 

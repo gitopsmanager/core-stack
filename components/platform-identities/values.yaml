@@ -33,6 +33,7 @@ components:
 # Written by pre-render.py at render time; empty here so a render without it
 # stops (templates/validate.yaml).
 #   aws:   accountId, secretsRoleArn (ESO's hop: EKSManagerAgentRole in the
-#          shared services account)
+#          shared services account; empty when the secrets are in the
+#          cluster's own account and there is no hop)
 #   azure: location, issuer, keyVaultId, dnsZoneIds (list)
 resolved: {}

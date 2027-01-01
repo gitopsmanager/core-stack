@@ -6,6 +6,12 @@ The role is EKSManager-plat-<cluster>-<component>, under
 EKSManagerPlatformBoundary (the account StackSet), with the policy Terraform's
 1-cluster gave it before (ported as it was). deletion-policy retain: removing
 this release never deletes a role a running component needs.
+
+External Secrets' role: with resolved.secretsRoleArn, only the hop to that
+role, which reads the secrets in the shared services account. Without it (the
+secrets are in the cluster's own account), read-only on this account's
+/EKSManager/* and /EKSManagerZones/* secrets, and no hop. The boundary must
+allow whichever it is: the subscription's allows the hop only.
 */ -}}
 {{- $g := .Values.global.gom -}}
 {{- if eq $g.cloud "aws" -}}
@@ -39,10 +45,19 @@ this release never deletes a role a running component needs.
           "autoscaling:TerminateInstanceInAutoScalingGroup")
         "Resource" "*")))
       "lbc" (.Files.Get "files/aws-lbc.json" | fromJson)
-      "eso" (dict "Version" "2012-10-17" "Statement" (list (dict
-        "Effect" "Allow"
-        "Action" (list "sts:AssumeRole" "sts:TagSession")
-        "Resource" $r.secretsRoleArn))) -}}
+      "eso" (dict "Version" "2012-10-17" "Statement" (list (ternary
+        (dict
+          "Effect" "Allow"
+          "Action" (list "sts:AssumeRole" "sts:TagSession")
+          "Resource" $r.secretsRoleArn)
+        (dict
+          "Sid" "ReadTheStackSecrets"
+          "Effect" "Allow"
+          "Action" (list "secretsmanager:GetSecretValue" "secretsmanager:DescribeSecret")
+          "Resource" (list
+            (printf "arn:aws:secretsmanager:*:%s:secret:/EKSManager/*" (toString $acct))
+            (printf "arn:aws:secretsmanager:*:%s:secret:/EKSManagerZones/*" (toString $acct))))
+        (not (empty $r.secretsRoleArn))))) -}}
 {{- range $comp, $c := .Values.components.aws }}
 {{- $roleName := printf "EKSManager-plat-%s-%s" $cluster $comp }}
 {{- if gt (len $roleName) 64 }}

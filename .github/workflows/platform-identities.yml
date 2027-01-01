@@ -102,7 +102,7 @@ on:
       # CD repo
       # The identities' inputs
       secrets_role_arn:
-        description: AWS. EKSManagerAgentRole in the shared services account, External Secrets' hop (the external-secrets component's own input).
+        description: AWS. EKSManagerAgentRole in the shared services account, External Secrets' hop (the external-secrets component's own input). Empty when the secrets are in the cluster's own account (no hop).
         type: string
         required: false
         default: ""

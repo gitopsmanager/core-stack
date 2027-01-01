@@ -10,7 +10,8 @@ passes it as pre_render), and written into the staged values.<cluster>.yaml as
   AWS    accountId       the cluster's account (eks describe-cluster)
          secretsRoleArn  External Secrets' hop, from global.gom.aws.secretsRoleArn
                          (the core stack's secrets_role_arn: EKSManagerAgentRole
-                         in the shared services account)
+                         in the shared services account). Empty when there is
+                         no hop: the secrets are in the cluster's own account
   Azure  location, issuer  the cluster's region and OIDC issuer (az aks show)
          keyVaultId      the vault named by global.gom.azure.keyVaultName
          dnsZoneIds      the cluster's zone (global.gom.azure.dnsZone* and

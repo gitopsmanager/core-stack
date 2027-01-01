@@ -14,12 +14,6 @@ the cause.
 {{- $_ := required "global.gom.cluster is required: the EKS cluster name" $g.cluster -}}
 {{- $_ := required "global.gom.aws.region is required: the controller must not read instance metadata" $g.aws.region -}}
 {{- $_ := required "global.gom.aws.vpcId is required: the controller must not read instance metadata" $g.aws.vpcId -}}
-{{- if not (has $g.aws.identity (list "podIdentity" "irsa")) -}}
-{{- fail (printf "global.gom.aws.identity must be podIdentity or irsa, got %q" $g.aws.identity) -}}
-{{- end -}}
-{{- if eq $g.aws.identity "irsa" -}}
-{{- $_ := required "global.gom.aws.lbcRoleArn is required with identity irsa" $g.aws.lbcRoleArn -}}
-{{- end -}}
 {{- /*
 The webhook CA. Without it every webhook's caBundle is empty and the API
 server rejects every Pod, Service and Ingress the webhooks match.

@@ -13,8 +13,8 @@
 # Secrets Operator with cloud-secret-store (external-secrets.yml); and the
 # controller's AWS identity: an EKS Pod Identity association on
 # kube-system/aws-load-balancer-controller against EKSManager-<cluster>-aws-lbc
-# (made when the cluster is created; this workflow does not make it), or
-# aws_identity=irsa with lbc_role_arn. Traefik comes after this.
+# (made when the cluster is created; this workflow does not make it). Traefik
+# comes after this.
 #
 # No cert-manager. The webhook's serving certificate is made per cluster by
 # Terraform at create, in /EKSManager/<cluster>-aws-lbc-webhook-tls, and read
@@ -62,16 +62,6 @@ on:
         default: ""
       vpc_id:
         description: The cluster's VPC (AwsVpcId on the cluster row). Passed as --aws-vpc-id.
-        type: string
-        required: false
-        default: ""
-      aws_identity:
-        description: podIdentity (the association made at cluster creation) | irsa.
-        type: string
-        required: false
-        default: podIdentity
-      lbc_role_arn:
-        description: The controller's role. Required with aws_identity=irsa.
         type: string
         required: false
         default: ""
@@ -207,8 +197,6 @@ jobs:
         global.gom.cluster=${{ inputs.cluster }}
         global.gom.aws.region=${{ inputs.aws_region }}
         global.gom.aws.vpcId=${{ inputs.vpc_id }}
-        global.gom.aws.identity=${{ inputs.aws_identity }}
-        ${{ inputs.lbc_role_arn != '' && format('global.gom.aws.lbcRoleArn={0}', inputs.lbc_role_arn) || '' }}
         ${{ inputs.cost_tag_name != '' && format('aws-load-balancer-controller.defaultTags.{0}={1}', inputs.cost_tag_name, inputs.cost_tag_value) || '' }}
       # The PEM spans lines, so it goes as JSON (toJSON escapes it) and the
       # render base64-encodes it. Empty is skipped, and the chart then stops
