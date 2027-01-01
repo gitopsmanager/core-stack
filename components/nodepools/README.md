@@ -66,9 +66,11 @@ pools:
 | `Min`, `Max` | Yes | `0 <= Min <= Max`, and `Max` at least 1 |
 | `Spot` | | `true` for spot capacity. Adds an `s` to the pool's cloud name |
 | `System` | | `true` for a system pool, tainted `CriticalAddonsOnly=true:NoSchedule` |
-| `ExtraLabels`, `ExtraTaints` | | `"key:value, key:value"`. Extra taints are `NoSchedule`, and AKS system pools ignore them |
+| `ExtraLabels`, `ExtraTaints` | | `"key:value, key:value"`, with `:` between a key and its value (not `=`). Extra taints are `NoSchedule`, and AKS system pools ignore them |
 | `DiskSize` | | In GB. EKS defaults to 80 and can't change it after creation. AKS uses it only with `DiskType: Ephemeral` |
 | `NodegroupName` | | Use exactly this cloud name instead of working one out, for example to take over an existing pool |
+
+A field that is not in these tables, or not one of this cloud's own fields below, stops the render with an error that names it, so a misspelt field (or `Labels` instead of `ExtraLabels`) is not quietly ignored. `Sku` and `Count` are accepted on every cloud, also where that cloud's pools do not use them.
 
 Every pool is labelled `sku=<sku>`. A pool is also tainted `sku=<sku>:NoSchedule`,
 except an AKS system pool, so workloads need a matching toleration.
@@ -105,7 +107,7 @@ The cluster autoscaler owns the node count. `Min` is only the starting size.
 | `Count` | `Min`, or 1 | The fixed size when `AutoScale` is off. Change it to resize the pool |
 | `NodeZones` | The cluster's zones | `"europe-west1-b,europe-west1-c"` |
 
-`Count`, `Min` and `Max` are per zone. A pool is a fixed size unless
+`Min` and `Max` are required on every pool, also on a fixed-size one that uses `Count`. `Count`, `Min` and `Max` are per zone. A pool is a fixed size unless
 `AutoScale` is on, as on AKS. **Before v0.1.0-alpha.19 every GKE pool was
 autoscaled:** a pool file written then, with `Min` and `Max` and no
 `AutoScale`, now gives a fixed pool of `Min` nodes. Add `AutoScale: true` to
